@@ -46,7 +46,7 @@ jobs:
       # por que. Sin esto hay que adivinar leyendo el log.
       - name: Guardar los reportes de test si algo falla
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: surefire-reports
           path: target/surefire-reports/
