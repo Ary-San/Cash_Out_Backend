@@ -39,7 +39,7 @@
           breaks the version alignment the BOM guarantees.
         -->
         <jjwt.version>0.13.0</jjwt.version>
-        <modelmapper.version>3.2.6</modelmapper.version>
+        <modelmapper.version>3.2.8</modelmapper.version>
         <springdoc.version>3.1.1</springdoc.version>
         <postgresql.version>42.7.13</postgresql.version>
 
