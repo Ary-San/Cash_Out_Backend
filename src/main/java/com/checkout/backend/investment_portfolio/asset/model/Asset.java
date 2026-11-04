@@ -5,6 +5,7 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import lombok.*;
 
@@ -77,6 +78,13 @@ public class Asset {
      */
     @Column(name = "history_synced_at")
     private LocalDateTime historySyncedAt;
+
+    /**
+     * Oldest date already requested from the provider. When market.history-years
+     * grows, assets stored with fewer years are filled backwards once.
+     */
+    @Column(name = "history_from")
+    private LocalDate historyFrom;
 
     /** Identity is the primary key; two unsaved instances are only equal to themselves. */
     @Override

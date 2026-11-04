@@ -43,7 +43,8 @@ public interface AssetRepository extends JpaRepository<Asset, Long> {
      *
      * Primero el simbolo exacto, despues los que empiezan con lo buscado y al
      * final el resto: quien escribe "AAPL" busca Apple, no los fondos que tienen
-     * "aapl" en el nombre. Los patrones llegan escapados por SearchTerm.
+     * "aapl" en el nombre. Dentro de cada grupo van primero los ETF y fondos
+     * (los indices, como SPY), despues las acciones. Los patrones llegan escapados por SearchTerm.
      *
      * @param pattern null para no filtrar por texto
      * @param exact   el texto buscado en minusculas, o "" si no hay busqueda
@@ -61,6 +62,11 @@ public interface AssetRepository extends JpaRepository<Asset, Long> {
             order by case
                        when lower(a.symbol) = :exact then 0
                        when lower(a.symbol) like :prefix escape '\\' then 1
+                       else 2
+                     end,
+                     case a.type
+                       when com.checkout.backend.investment_portfolio.asset.model.AssetType.ETF then 0
+                       when com.checkout.backend.investment_portfolio.asset.model.AssetType.FUND then 1
                        else 2
                      end,
                      a.symbol

@@ -80,15 +80,18 @@ public class PriceHistorySyncService {
             return;
         }
         boolean crypto = asset.getSource() == AssetSource.COINBASE;
+        LocalDate end = LocalDate.now(clock.withZone(crypto ? ZoneOffset.UTC : MARKET_ZONE)).minusDays(1);
+        LocalDate oldest = end.minusYears(properties.historyYears());
+        // Si nunca se pidio desde tan atras, se pide todo una vez: lo ya guardado no se repite.
+        boolean backfill = asset.getHistoryFrom() == null || asset.getHistoryFrom().isAfter(oldest);
         LocalDateTime checkedAt = asset.getHistorySyncedAt();
-        if (checkedAt != null && checkedAt.isAfter(LocalDateTime.now().minus(properties.historyRefresh()))) {
+        if (!backfill && checkedAt != null && checkedAt.isAfter(LocalDateTime.now().minus(properties.historyRefresh()))) {
             return;
         }
 
-        LocalDate end = LocalDate.now(clock.withZone(crypto ? ZoneOffset.UTC : MARKET_ZONE)).minusDays(1);
-        LocalDate start = state.latest()
-                .map(date -> date.plusDays(1))
-                .orElse(end.minusYears(properties.historyYears()));
+        LocalDate start = backfill
+                ? oldest
+                : state.latest().map(date -> date.plusDays(1)).orElse(oldest);
 
         List<ProviderBar> bars = List.of();
         if (!start.isAfter(end)) {
@@ -129,6 +132,9 @@ public class PriceHistorySyncService {
                 .toList();
         historyRepository.saveAll(missing);
         asset.setHistorySyncedAt(LocalDateTime.now());
+        if (asset.getHistoryFrom() == null || start.isBefore(asset.getHistoryFrom())) {
+            asset.setHistoryFrom(start);
+        }
     }
 
 }
