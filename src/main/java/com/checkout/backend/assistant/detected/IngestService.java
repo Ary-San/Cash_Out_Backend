@@ -1,0 +1,171 @@
+package com.checkout.backend.assistant.detected;
+
+import com.checkout.backend.assistant.classifier.Classification;
+import com.checkout.backend.assistant.classifier.Classification.Kind;
+import com.checkout.backend.assistant.classifier.ClassificationInput;
+import com.checkout.backend.assistant.classifier.ClassificationService;
+import com.checkout.backend.assistant.detected.DetectedDtos.IngestRequest;
+import com.checkout.backend.assistant.detected.DetectedDtos.IngestResponse;
+import com.checkout.backend.assistant.detected.DetectedMovement.Status;
+import com.checkout.backend.assistant.parser.MovementTextParser;
+import com.checkout.backend.assistant.parser.ParsedMovement;
+import com.checkout.backend.exceptions.InvalidRequestException;
+import com.checkout.backend.exceptions.UnauthenticatedException;
+import com.checkout.backend.savings.expense.repository.ExpenseRepository;
+import com.checkout.backend.savings.income.repository.IncomeRepository;
+import java.text.Normalizer;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+import java.util.stream.Collectors;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+/**
+ * Recibe los avisos de pago que llegan solos y los deja en la bandeja de detectados.
+ *
+ * Contra duplicados, tres capas (de la mas segura a la mas dificil):
+ * 1. El mismo aviso repetido por la misma fuente: misma huella, se ignora en silencio.
+ * 2. El mismo pago por dos fuentes: mismo monto al centimo, horas cercanas y comercio
+ *    compatible. Si hay un solo candidato, se une a el; si hay varios, se pregunta.
+ * 3. Contra lo registrado a mano: mismo monto el mismo dia, se avisa y decide el usuario.
+ */
+@Service
+public class IngestService {
+
+    /** Ventana para considerar que dos avisos son el mismo pago; ajustable con ejemplos reales. */
+    static final Duration PAIR_WINDOW = Duration.ofMinutes(15);
+    private static final int MAX_DESCRIPTION = 255;
+
+    private final IngestTokenRepository tokens;
+    private final DetectedMovementRepository detected;
+    private final IngestFingerprint fingerprints;
+    private final MovementTextParser parser;
+    private final ClassificationService classifier;
+    private final ExpenseRepository expenses;
+    private final IncomeRepository incomes;
+    private final Clock clock;
+
+    public IngestService(IngestTokenRepository tokens, DetectedMovementRepository detected,
+                         IngestFingerprint fingerprints, MovementTextParser parser, ClassificationService classifier,
+                         ExpenseRepository expenses, IncomeRepository incomes, Clock clock) {
+        this.tokens = tokens;
+        this.detected = detected;
+        this.fingerprints = fingerprints;
+        this.parser = parser;
+        this.classifier = classifier;
+        this.expenses = expenses;
+        this.incomes = incomes;
+        this.clock = clock;
+    }
+
+    @Transactional
+    public IngestResponse ingest(String rawToken, IngestRequest request) {
+        if (rawToken == null || rawToken.isBlank()) {
+            throw new UnauthenticatedException("Falta el token de Cash-Out.");
+        }
+        // Bloquear el token serializa los avisos del mismo usuario (ver findByTokenHashForUpdate).
+        IngestToken token = tokens.findByTokenHashForUpdate(IngestFingerprint.ofToken(rawToken.strip()))
+                .orElseThrow(() -> new UnauthenticatedException("El token de Cash-Out no es válido o fue revocado."));
+        long userId = token.getUserId();
+        token.setLastUsedAt(LocalDateTime.now(clock));
+
+        // Capa 1: el mismo aviso otra vez.
+        String fingerprint = fingerprints.ofNotice(userId, request.source(), request.externalId());
+        var repeated = detected.findByUserIdAndSourceAndFingerprint(userId, request.source(), fingerprint);
+        if (repeated.isPresent()) {
+            return new IngestResponse(repeated.get().getId(), "DUPLICATE");
+        }
+
+        ParsedMovement movement = parser.parse(request.text()).stream()
+                .filter(m -> m.amount() != null)
+                .findFirst()
+                .orElseGet(() -> parser.parse(request.text()).stream().findFirst()
+                        .orElseThrow(() -> new InvalidRequestException("No encontramos un pago en ese aviso.")));
+        Classification suggestion = classifier.classify(
+                new ClassificationInput(userId, movement.description(), movement.hint(), null, null));
+        LocalDateTime occurredAt = request.occurredAt() == null
+                ? LocalDateTime.now(clock)
+                : request.occurredAt().atZoneSameInstant(clock.getZone()).toLocalDateTime();
+
+        DetectedMovement notice = new DetectedMovement();
+        notice.setUserId(userId);
+        notice.setSource(request.source());
+        notice.setFingerprint(fingerprint);
+        notice.setKind(suggestion.kind().name());
+        notice.setDescription(trim(movement.description()));
+        notice.setAmount(movement.amount());
+        notice.setCurrency(movement.currency().name());
+        notice.setOccurredAt(occurredAt);
+        notice.setPaymentMethod(movement.paymentMethod() == null ? null : movement.paymentMethod().name());
+        notice.setCategory(suggestion.kind() == Kind.INCOME || suggestion.category() == null
+                ? null : suggestion.category().name());
+        notice.setConfidence(Math.round(suggestion.confidence() * 100) / 100.0);
+        notice.setStatus(Status.PENDING);
+        List<String> warnings = new ArrayList<>(movement.warnings().stream().map(Enum::name).toList());
+
+        if (movement.amount() != null) {
+            // Capa 2: el mismo pago por otra fuente.
+            List<DetectedMovement> candidates = detected.findPairCandidates(userId, request.source(), movement.amount(),
+                            occurredAt.minus(PAIR_WINDOW), occurredAt.plus(PAIR_WINDOW)).stream()
+                    .filter(c -> compatible(c.getDescription(), movement.description()))
+                    .toList();
+            if (candidates.size() == 1) {
+                DetectedMovement first = candidates.getFirst();
+                first.setAlsoFrom(request.source());
+                notice.setStatus(Status.MERGED);
+                notice.setMergedIntoId(first.getId());
+                notice.setWarnings(String.join(",", warnings));
+                return new IngestResponse(detected.save(notice).getId(), "MERGED");
+            }
+            if (candidates.size() > 1) {
+                warnings.add("POSSIBLE_SAME_PAYMENT");
+            }
+            // Capa 3: lo que el usuario ya registro a mano ese dia.
+            boolean manual = suggestion.kind() == Kind.INCOME
+                    ? incomes.existsByUserIdAndAmountAndDate(userId, movement.amount(), occurredAt.toLocalDate())
+                    : expenses.existsByUserIdAndAmountAndDate(userId, movement.amount(), occurredAt.toLocalDate());
+            if (manual) {
+                warnings.add("POSSIBLE_MANUAL_DUPLICATE");
+            }
+        }
+        notice.setWarnings(warnings.isEmpty() ? null : String.join(",", warnings));
+        return new IngestResponse(detected.save(notice).getId(), "CREATED");
+    }
+
+    /**
+     * Comercio compatible: si a uno le falta, no se puede descartar; si los dos lo traen, tienen
+     * que compartir alguna palabra ("TOTTUS LA MOLINA" y "Tottus").
+     */
+    static boolean compatible(String a, String b) {
+        Set<String> left = words(a);
+        Set<String> right = words(b);
+        if (left.isEmpty() || right.isEmpty()) {
+            return true;
+        }
+        return left.stream().anyMatch(right::contains);
+    }
+
+    private static Set<String> words(String text) {
+        if (text == null) {
+            return Set.of();
+        }
+        String plain = Normalizer.normalize(text, Normalizer.Form.NFD).replaceAll("\\p{M}", "").toLowerCase(Locale.ROOT);
+        return Arrays.stream(plain.split("[^a-z0-9]+"))
+                .filter(w -> w.length() >= 3)
+                .collect(Collectors.toSet());
+    }
+
+    private static String trim(String text) {
+        if (text == null || text.isBlank()) {
+            return null;
+        }
+        String clean = text.strip();
+        return clean.length() > MAX_DESCRIPTION ? clean.substring(0, MAX_DESCRIPTION) : clean;
+    }
+}

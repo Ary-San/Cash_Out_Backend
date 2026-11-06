@@ -63,6 +63,9 @@ public class SecurityConfig {
             "/api/v1/auth/resend-verification",
             "/",
             "/api/v1/health",
+            // El atajo de iPhone o el correo reenviado no tienen sesion: se autentican con el
+            // token personal en X-Cashout-Token, que valida IngestService.
+            "/api/v1/ingest",
             "/v3/api-docs/**",
             "/swagger-ui/**",
             "/swagger-ui.html"

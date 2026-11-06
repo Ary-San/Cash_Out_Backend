@@ -1,0 +1,78 @@
+package com.checkout.backend.assistant.detected;
+
+import com.checkout.backend.assistant.detected.DetectedDtos.DetectedResponse;
+import com.checkout.backend.assistant.detected.DetectedDtos.IngestRequest;
+import com.checkout.backend.assistant.detected.DetectedDtos.IngestResponse;
+import com.checkout.backend.assistant.detected.DetectedDtos.NewTokenResponse;
+import com.checkout.backend.assistant.detected.DetectedDtos.TokenStatusResponse;
+import com.checkout.backend.assistant.dto.ConfirmDraftRequest;
+import com.checkout.backend.assistant.dto.ConfirmDraftResponse;
+import com.checkout.backend.user.service.CurrentUserProvider;
+import jakarta.validation.Valid;
+import java.util.List;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.*;
+
+/**
+ * Registro automatico de pagos.
+ *
+ * POST /ingest es para las fuentes sin sesion (atajo de iPhone, correo reenviado): se
+ * autentica con el token personal en X-Cashout-Token, no con el JWT. Lo demas es la bandeja
+ * del usuario y la administracion de su token, con su sesion normal.
+ */
+@RestController
+public class DetectedController {
+
+    static final String TOKEN_HEADER = "X-Cashout-Token";
+
+    private final IngestService ingest;
+    private final DetectedService service;
+    private final CurrentUserProvider currentUser;
+
+    public DetectedController(IngestService ingest, DetectedService service, CurrentUserProvider currentUser) {
+        this.ingest = ingest;
+        this.service = service;
+        this.currentUser = currentUser;
+    }
+
+    @PostMapping("/ingest")
+    public ResponseEntity<IngestResponse> ingest(@RequestHeader(value = TOKEN_HEADER, required = false) String token,
+                                                 @Valid @RequestBody IngestRequest request) {
+        IngestResponse response = ingest.ingest(token, request);
+        return ResponseEntity.status("CREATED".equals(response.result()) ? HttpStatus.CREATED : HttpStatus.OK)
+                .body(response);
+    }
+
+    @GetMapping("/detected")
+    public ResponseEntity<List<DetectedResponse>> pending() {
+        return ResponseEntity.ok(service.pending(currentUser.requireCurrentUser()));
+    }
+
+    @PostMapping("/detected/{id}/confirm")
+    public ResponseEntity<ConfirmDraftResponse> confirm(@PathVariable long id, @Valid @RequestBody ConfirmDraftRequest request) {
+        return ResponseEntity.status(HttpStatus.CREATED).body(service.confirm(currentUser.requireCurrentUser(), id, request));
+    }
+
+    @PostMapping("/detected/{id}/discard")
+    public ResponseEntity<Void> discard(@PathVariable long id) {
+        service.discard(currentUser.requireCurrentUser(), id);
+        return ResponseEntity.noContent().build();
+    }
+
+    @GetMapping("/ingest-token")
+    public ResponseEntity<TokenStatusResponse> tokenStatus() {
+        return ResponseEntity.ok(service.tokenStatus(currentUser.requireCurrentUser()));
+    }
+
+    @PostMapping("/ingest-token")
+    public ResponseEntity<NewTokenResponse> newToken() {
+        return ResponseEntity.status(HttpStatus.CREATED).body(service.newToken(currentUser.requireCurrentUser()));
+    }
+
+    @DeleteMapping("/ingest-token")
+    public ResponseEntity<Void> revokeToken() {
+        service.revokeToken(currentUser.requireCurrentUser());
+        return ResponseEntity.noContent().build();
+    }
+}
