@@ -95,24 +95,6 @@ public class UserService {
     }
 
     /**
-     * Da de baja la cuenta sin borrarla.
-     *
-     * Es baja logica porque la fila esta referenciada por ahorros, metas,
-     * ingresos y gastos: borrarla destruiria el historial financiero o romperia
-     * las claves foraneas. El correo sigue siendo unico entre todos los estados,
-     * de modo que volver es reactivar y no registrarse otra vez.
-     *
-     * Revocar los tokens es parte de la baja: sin eso la cuenta queda inactiva
-     * pero cualquier refresh token emitido seguiria sirviendo para renovar.
-     */
-    @Transactional
-    public void deactivate(User user) {
-        user.setStatus(UserStatus.INACTIVE);
-        userRepository.save(user);
-        refreshTokenService.revokeAll(user);
-    }
-
-    /**
      * Listado completo de usuarios.
      *
      * El control de rol esta aqui ademas de en el controller, y la duplicacion

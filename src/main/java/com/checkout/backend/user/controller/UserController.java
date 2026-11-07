@@ -5,6 +5,7 @@ import com.checkout.backend.user.dto.UpdateRolesRequest;
 import com.checkout.backend.user.dto.UpdateStatusRequest;
 import com.checkout.backend.user.dto.UpdateUserRequest;
 import com.checkout.backend.user.dto.UserResponse;
+import com.checkout.backend.user.service.AccountDeletionService;
 import com.checkout.backend.user.service.AvatarService;
 import com.checkout.backend.user.service.AvatarService.Avatar;
 import com.checkout.backend.user.service.CurrentUserProvider;
@@ -41,11 +42,14 @@ public class UserController {
     private final UserService userService;
     private final AvatarService avatarService;
     private final CurrentUserProvider currentUser;
+    private final AccountDeletionService accountDeletion;
 
-    public UserController(UserService userService, AvatarService avatarService, CurrentUserProvider currentUser) {
+    public UserController(UserService userService, AvatarService avatarService, CurrentUserProvider currentUser,
+                          AccountDeletionService accountDeletion) {
         this.userService = userService;
         this.avatarService = avatarService;
         this.currentUser = currentUser;
+        this.accountDeletion = accountDeletion;
     }
 
     /** GET /api/v1/users/me */
@@ -89,9 +93,10 @@ public class UserController {
         return ResponseEntity.noContent().build();
     }
 
+    /** DELETE /api/v1/users/me: elimina la cuenta y todos sus datos. No se puede deshacer. */
     @DeleteMapping("/me")
     public ResponseEntity<Void> deleteMe() {
-        userService.deactivate(currentUser.requireCurrentUser());
+        accountDeletion.delete(currentUser.requireCurrentUser());
         return ResponseEntity.noContent().build();
     }
 

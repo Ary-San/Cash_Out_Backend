@@ -149,18 +149,17 @@ class UserAdministrationApiTest {
     }
 
     @Test
-    @DisplayName("Reactivar devuelve el acceso, tambien a una cuenta dada de baja")
+    @DisplayName("Reactivar devuelve el acceso a una cuenta bloqueada; una eliminada ya no existe")
     void reactivatingRestoresAccess() throws Exception {
         setStatus(anaId, "BLOCKED").andExpect(status().isOk());
         setStatus(anaId, "ACTIVE").andExpect(status().isOk());
         loginAttempt("ana@utec.edu.pe").andExpect(status().isOk());
 
+        // Eliminar la cuenta la borra: no queda nada que reactivar.
         mockMvc.perform(withToken(delete("/api/v1/users/me"), ana.get("accessToken").asString()))
                 .andExpect(status().isNoContent());
         loginAttempt("ana@utec.edu.pe").andExpect(status().isUnauthorized());
-
-        setStatus(anaId, "ACTIVE").andExpect(status().isOk());
-        loginAttempt("ana@utec.edu.pe").andExpect(status().isOk());
+        setStatus(anaId, "ACTIVE").andExpect(status().isNotFound());
     }
 
     @Test
