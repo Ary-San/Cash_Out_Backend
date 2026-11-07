@@ -124,6 +124,9 @@ services:
       ALPACA_API_KEY: ${ALPACA_API_KEY:-}
       ALPACA_API_SECRET: ${ALPACA_API_SECRET:-}
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      # Leer los correos del banco desde Gmail. Sin el secreto, conectar Gmail responde 503.
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      GMAIL_REDIRECT_URI: ${GMAIL_REDIRECT_URI:-http://localhost:8080/api/v1/gmail/callback}
 
       # Donde abre el enlace del correo de verificacion.
       FRONTEND_URL: ${FRONTEND_URL:-http://localhost:5173}

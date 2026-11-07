@@ -17,7 +17,10 @@ import com.checkout.backend.assistant.receipt.SunatQrParser;
 import com.checkout.backend.assistant.receipt.SunatReceipt;
 import com.checkout.backend.assistant.receipt.SunatReceipt.DocumentType;
 import com.checkout.backend.exceptions.InvalidRequestException;
+import com.checkout.backend.savings.exchange.ExchangeRateService;
 import com.checkout.backend.user.model.User;
+import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
@@ -48,14 +51,17 @@ public class AssistantService {
     private final ClassificationService classifier;
     private final ReceiptFingerprint fingerprints;
     private final ScannedReceiptRepository scannedReceipts;
+    private final ExchangeRateService exchange;
 
     public AssistantService(MovementTextParser textParser, SunatQrParser qrParser, ClassificationService classifier,
-                            ReceiptFingerprint fingerprints, ScannedReceiptRepository scannedReceipts) {
+                            ReceiptFingerprint fingerprints, ScannedReceiptRepository scannedReceipts,
+                            ExchangeRateService exchange) {
         this.textParser = textParser;
         this.qrParser = qrParser;
         this.classifier = classifier;
         this.fingerprints = fingerprints;
         this.scannedReceipts = scannedReceipts;
+        this.exchange = exchange;
     }
 
     @Transactional(readOnly = true)
@@ -111,9 +117,13 @@ public class AssistantService {
         return draft(suggestion, kind, movement, warnings, receipt.ruc(), fingerprint, registeredAt);
     }
 
-    private static Draft draft(Classification suggestion, Kind kind, ParsedMovement movement, List<String> warnings,
+    private Draft draft(Classification suggestion, Kind kind, ParsedMovement movement, List<String> warnings,
                                String ruc, String receiptRef, LocalDateTime registeredAt) {
         boolean income = kind == Kind.INCOME;
+        // En dolares: el equivalente en soles con el tipo del BCRP del dia del gasto (la app guarda soles).
+        ExchangeRateService.Rate inSoles = movement.currency() == ParsedMovement.Currency.USD && movement.amount() != null
+                ? exchange.usdPen(movement.date() == null ? LocalDate.now() : movement.date()).orElse(null)
+                : null;
         List<Draft.Option> alternatives = income ? List.of() : suggestion.alternatives().stream()
                 .map(option -> new Draft.Option(option.category().name(), round(option.probability())))
                 .toList();
@@ -121,7 +131,8 @@ public class AssistantService {
                 movement.paymentMethod() == null ? null : movement.paymentMethod().name(),
                 income || suggestion.category() == null ? null : suggestion.category().name(),
                 round(suggestion.confidence()), alternatives, suggestion.source().name(), warnings, ruc, receiptRef,
-                registeredAt);
+                registeredAt, inSoles == null ? null : inSoles.toSoles(movement.amount()),
+                inSoles == null ? null : inSoles.usdPen(), inSoles == null ? null : inSoles.date());
     }
 
     private static double round(double value) {

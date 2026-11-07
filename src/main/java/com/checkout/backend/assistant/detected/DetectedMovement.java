@@ -2,6 +2,7 @@ package com.checkout.backend.assistant.detected;
 
 import jakarta.persistence.*;
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
@@ -85,6 +86,17 @@ public class DetectedMovement {
     @Enumerated(EnumType.STRING)
     @Column(name = "also_from", length = 20)
     private Source alsoFrom;
+
+    /** Si fue en dolares: su equivalente en soles con el tipo de cambio del BCRP de ese dia. */
+    @Column(name = "amount_pen", precision = 19, scale = 2)
+    private BigDecimal amountPen;
+
+    @Column(name = "exchange_rate", precision = 10, scale = 4)
+    private BigDecimal exchangeRate;
+
+    /** El dia del tipo de cambio usado (el ultimo publicado hasta la fecha del pago). */
+    @Column(name = "rate_date")
+    private LocalDate rateDate;
 
     /** El gasto o el ingreso que se creo al confirmar. */
     @Column(name = "expense_id")

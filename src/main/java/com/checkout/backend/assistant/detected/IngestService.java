@@ -11,8 +11,12 @@ import com.checkout.backend.assistant.parser.MovementTextParser;
 import com.checkout.backend.assistant.parser.ParsedMovement;
 import com.checkout.backend.exceptions.InvalidRequestException;
 import com.checkout.backend.exceptions.UnauthenticatedException;
+import com.checkout.backend.assistant.parser.ParsedMovement.Currency;
+import com.checkout.backend.savings.exchange.ExchangeRateService;
 import com.checkout.backend.savings.expense.repository.ExpenseRepository;
 import com.checkout.backend.savings.income.repository.IncomeRepository;
+import com.checkout.backend.savings.repository.SavingsRepository;
+import java.math.BigDecimal;
 import java.text.Normalizer;
 import java.time.Clock;
 import java.time.Duration;
@@ -49,11 +53,14 @@ public class IngestService {
     private final ClassificationService classifier;
     private final ExpenseRepository expenses;
     private final IncomeRepository incomes;
+    private final SavingsRepository savings;
+    private final ExchangeRateService exchange;
     private final Clock clock;
 
     public IngestService(IngestTokenRepository tokens, DetectedMovementRepository detected,
                          IngestFingerprint fingerprints, MovementTextParser parser, ClassificationService classifier,
-                         ExpenseRepository expenses, IncomeRepository incomes, Clock clock) {
+                         ExpenseRepository expenses, IncomeRepository incomes, SavingsRepository savings,
+                         ExchangeRateService exchange, Clock clock) {
         this.tokens = tokens;
         this.detected = detected;
         this.fingerprints = fingerprints;
@@ -61,6 +68,8 @@ public class IngestService {
         this.classifier = classifier;
         this.expenses = expenses;
         this.incomes = incomes;
+        this.savings = savings;
+        this.exchange = exchange;
         this.clock = clock;
     }
 
@@ -69,11 +78,20 @@ public class IngestService {
         if (rawToken == null || rawToken.isBlank()) {
             throw new UnauthenticatedException("Falta el token de Cash-Out.");
         }
-        // Bloquear el token serializa los avisos del mismo usuario (ver findByTokenHashForUpdate).
         IngestToken token = tokens.findByTokenHashForUpdate(IngestFingerprint.ofToken(rawToken.strip()))
                 .orElseThrow(() -> new UnauthenticatedException("El token de Cash-Out no es válido o fue revocado."));
-        long userId = token.getUserId();
         token.setLastUsedAt(LocalDateTime.now(clock));
+        return ingestFor(token.getUserId(), request);
+    }
+
+    /**
+     * Para las fuentes que ya saben de quien es el aviso (la lectura de Gmail). Bloquea el ahorro
+     * del usuario, igual que un gasto: dos avisos del mismo pago que llegan a la vez por el atajo y
+     * por el correo se emparejan uno despues del otro y no crean dos movimientos.
+     */
+    @Transactional
+    public IngestResponse ingestFor(long userId, IngestRequest request) {
+        savings.findByUserIdForUpdate(userId);
 
         // Capa 1: el mismo aviso otra vez.
         String fingerprint = fingerprints.ofNotice(userId, request.source(), request.externalId());
@@ -87,8 +105,11 @@ public class IngestService {
                 .findFirst()
                 .orElseGet(() -> parser.parse(request.text()).stream().findFirst()
                         .orElseThrow(() -> new InvalidRequestException("No encontramos un pago en ese aviso.")));
+        // Si quien manda el aviso ya leyo el comercio (el lector de correos), ese manda sobre el parser.
+        String description = request.description() == null || request.description().isBlank()
+                ? movement.description() : request.description().strip();
         Classification suggestion = classifier.classify(
-                new ClassificationInput(userId, movement.description(), movement.hint(), null, null));
+                new ClassificationInput(userId, description, movement.hint(), null, null));
         LocalDateTime occurredAt = request.occurredAt() == null
                 ? LocalDateTime.now(clock)
                 : request.occurredAt().atZoneSameInstant(clock.getZone()).toLocalDateTime();
@@ -98,9 +119,17 @@ public class IngestService {
         notice.setSource(request.source());
         notice.setFingerprint(fingerprint);
         notice.setKind(suggestion.kind().name());
-        notice.setDescription(trim(movement.description()));
+        notice.setDescription(trim(description));
         notice.setAmount(movement.amount());
         notice.setCurrency(movement.currency().name());
+        if (movement.currency() == Currency.USD && movement.amount() != null) {
+            // En soles con el tipo oficial del BCRP de ese dia; si no hay ninguno, queda en dolares y se convierte a mano.
+            exchange.usdPen(occurredAt.toLocalDate()).ifPresent(rate -> {
+                notice.setAmountPen(rate.toSoles(movement.amount()));
+                notice.setExchangeRate(rate.usdPen());
+                notice.setRateDate(rate.date());
+            });
+        }
         notice.setOccurredAt(occurredAt);
         notice.setPaymentMethod(movement.paymentMethod() == null ? null : movement.paymentMethod().name());
         notice.setCategory(suggestion.kind() == Kind.INCOME || suggestion.category() == null
@@ -113,7 +142,7 @@ public class IngestService {
             // Capa 2: el mismo pago por otra fuente.
             List<DetectedMovement> candidates = detected.findPairCandidates(userId, request.source(), movement.amount(),
                             occurredAt.minus(PAIR_WINDOW), occurredAt.plus(PAIR_WINDOW)).stream()
-                    .filter(c -> compatible(c.getDescription(), movement.description()))
+                    .filter(c -> compatible(c.getDescription(), description))
                     .toList();
             if (candidates.size() == 1) {
                 DetectedMovement first = candidates.getFirst();
@@ -127,9 +156,11 @@ public class IngestService {
                 warnings.add("POSSIBLE_SAME_PAYMENT");
             }
             // Capa 3: lo que el usuario ya registro a mano ese dia.
+            // Lo registrado esta en soles: un aviso en dolares se compara por su equivalente.
+            BigDecimal inSoles = notice.getAmountPen() != null ? notice.getAmountPen() : movement.amount();
             boolean manual = suggestion.kind() == Kind.INCOME
-                    ? incomes.existsByUserIdAndAmountAndDate(userId, movement.amount(), occurredAt.toLocalDate())
-                    : expenses.existsByUserIdAndAmountAndDate(userId, movement.amount(), occurredAt.toLocalDate());
+                    ? incomes.existsByUserIdAndAmountAndDate(userId, inSoles, occurredAt.toLocalDate())
+                    : expenses.existsByUserIdAndAmountAndDate(userId, inSoles, occurredAt.toLocalDate());
             if (manual) {
                 warnings.add("POSSIBLE_MANUAL_DUPLICATE");
             }

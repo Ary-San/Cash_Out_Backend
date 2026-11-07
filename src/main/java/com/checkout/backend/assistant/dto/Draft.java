@@ -19,11 +19,15 @@ import java.util.List;
  *                            para aprender una regla al confirmar; null si vino de un mensaje
  * @param receiptRef          la huella de la boleta, para guardarla al confirmar; null si vino de un mensaje
  * @param alreadyRegisteredAt cuando se registro esta misma boleta; null si es la primera vez
+ * @param amountPen           si el monto esta en dolares: su equivalente en soles con el tipo oficial del BCRP
+ * @param exchangeRate        el tipo venta usado (S/ por US$)
+ * @param rateDate            el dia de ese tipo (el ultimo publicado hasta la fecha del gasto)
  */
 public record Draft(String kind, String description, BigDecimal amount, String currency, LocalDate date,
                     String paymentMethod, String category, double confidence, List<Option> alternatives,
                     String source, List<String> warnings, String ruc, String receiptRef,
-                    LocalDateTime alreadyRegisteredAt) {
+                    LocalDateTime alreadyRegisteredAt, BigDecimal amountPen, BigDecimal exchangeRate,
+                    LocalDate rateDate) {
 
     public record Option(String category, double probability) {
     }

@@ -5,6 +5,7 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 import java.util.List;
@@ -26,8 +27,14 @@ public final class DetectedDtos {
             @NotNull Source source,
             @NotBlank @Size(max = 500) String text,
             @NotBlank @Size(max = 200) String externalId,
-            OffsetDateTime occurredAt
+            OffsetDateTime occurredAt,
+            /** Opcional: el comercio ya leido por quien manda el aviso (el lector de correos); si no, sale del texto. */
+            @Size(max = 120) String description
     ) {
+
+        public IngestRequest(Source source, String text, String externalId, OffsetDateTime occurredAt) {
+            this(source, text, externalId, occurredAt, null);
+        }
     }
 
     /**
@@ -42,14 +49,16 @@ public final class DetectedDtos {
     public record DetectedResponse(long id, String source, String status, String kind, String description,
                                    BigDecimal amount, String currency, LocalDateTime occurredAt,
                                    String paymentMethod, String category, double confidence,
-                                   List<String> warnings, String alsoFrom) {
+                                   List<String> warnings, String alsoFrom,
+                                   BigDecimal amountPen, BigDecimal exchangeRate, LocalDate rateDate) {
 
         static DetectedResponse of(DetectedMovement d) {
             return new DetectedResponse(d.getId(), d.getSource().name(), d.getStatus().name(), d.getKind(),
                     d.getDescription(), d.getAmount(), d.getCurrency(), d.getOccurredAt(), d.getPaymentMethod(),
                     d.getCategory(), d.getConfidence(),
                     d.getWarnings() == null || d.getWarnings().isBlank() ? List.of() : List.of(d.getWarnings().split(",")),
-                    d.getAlsoFrom() == null ? null : d.getAlsoFrom().name());
+                    d.getAlsoFrom() == null ? null : d.getAlsoFrom().name(),
+                    d.getAmountPen(), d.getExchangeRate(), d.getRateDate());
         }
     }
 

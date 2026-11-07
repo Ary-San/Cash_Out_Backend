@@ -29,4 +29,11 @@ public class ExpenseResponse {
 
     private LocalDateTime createdAt;
 
+    /** "USD" si se pago en dolares; null si fue en soles. */
+    private String originalCurrency;
+
+    private BigDecimal originalAmount;
+
+    private BigDecimal exchangeRate;
+
 }

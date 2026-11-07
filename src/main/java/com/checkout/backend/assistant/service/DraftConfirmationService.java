@@ -10,6 +10,8 @@ import com.checkout.backend.assistant.receipt.ScannedReceiptRepository;
 import com.checkout.backend.exceptions.DuplicateResourceException;
 import com.checkout.backend.exceptions.InvalidRequestException;
 import com.checkout.backend.savings.expense.dto.ExpenseRequest;
+import com.checkout.backend.savings.exchange.ExchangeRateService;
+import com.checkout.backend.savings.expense.model.Expense;
 import com.checkout.backend.savings.expense.repository.ExpenseRepository;
 import com.checkout.backend.savings.expense.service.ExpenseService;
 import com.checkout.backend.savings.income.dto.IncomeRequest;
@@ -42,16 +44,18 @@ public class DraftConfirmationService {
     private final IncomeRepository incomeRepository;
     private final ScannedReceiptRepository scannedReceipts;
     private final UserRuleClassifier rules;
+    private final ExchangeRateService exchange;
 
     public DraftConfirmationService(ExpenseService expenses, IncomeService incomes, ExpenseRepository expenseRepository,
                                     IncomeRepository incomeRepository, ScannedReceiptRepository scannedReceipts,
-                                    UserRuleClassifier rules) {
+                                    UserRuleClassifier rules, ExchangeRateService exchange) {
         this.expenses = expenses;
         this.incomes = incomes;
         this.expenseRepository = expenseRepository;
         this.incomeRepository = incomeRepository;
         this.scannedReceipts = scannedReceipts;
         this.rules = rules;
+        this.exchange = exchange;
     }
 
     @Transactional
@@ -71,6 +75,13 @@ public class DraftConfirmationService {
         if (request.kind() == Kind.EXPENSE) {
             id = expenses.create(user, new ExpenseRequest(request.category(), request.amount(), request.date(),
                     description)).getId();
+            if ("USD".equals(request.originalCurrency()) && request.originalAmount() != null) {
+                // Pagado en dolares: amount ya viene en soles; se guarda lo pagado y el tipo oficial de ese dia.
+                Expense expense = expenseRepository.findById(id).orElseThrow();
+                expense.setOriginalCurrency("USD");
+                expense.setOriginalAmount(request.originalAmount());
+                exchange.usdPen(request.date()).ifPresent(rate -> expense.setExchangeRate(rate.usdPen()));
+            }
             receipt.setExpense(expenseRepository.getReferenceById(id));
         } else {
             String source = description == null ? DEFAULT_INCOME_SOURCE

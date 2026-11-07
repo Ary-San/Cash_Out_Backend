@@ -29,6 +29,13 @@ public final class ExpenseSpecifications {
         return (root, query, cb) -> cb.between(root.get("date"), from, to);
     }
 
+    /** "USD": los que se pagaron en dolares; "PEN": los demas. */
+    public static Specification<Expense> paidIn(String currency) {
+        return "USD".equals(currency)
+                ? (root, query, cb) -> cb.equal(root.get("originalCurrency"), "USD")
+                : (root, query, cb) -> cb.isNull(root.get("originalCurrency"));
+    }
+
     public static Specification<Expense> inCategory(ExpenseCategory category) {
         return (root, query, cb) -> cb.equal(root.get("category"), category);
     }

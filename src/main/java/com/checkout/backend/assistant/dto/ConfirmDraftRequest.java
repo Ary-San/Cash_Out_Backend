@@ -20,6 +20,8 @@ import java.time.LocalDate;
  * @param receiptRef la huella de la boleta, para no registrarla dos veces
  * @param learn      true si el usuario cambio el tipo o la categoria sugeridos: la proxima vez saldra sola.
  *                   Opcional: si falta, no se aprende
+ * @param originalCurrency "USD" si el gasto se pago en dolares y amount ya viene en soles
+ * @param originalAmount   lo pagado en dolares; el tipo de cambio lo busca el backend
  */
 public record ConfirmDraftRequest(
         @NotNull Kind kind,
@@ -30,6 +32,8 @@ public record ConfirmDraftRequest(
         ExpenseCategory category,
         @Pattern(regexp = "\\d{11}", message = "El RUC tiene 11 dígitos.") String ruc,
         @Pattern(regexp = "[0-9a-f]{64}", message = "La referencia de la boleta no es válida.") String receiptRef,
-        Boolean learn
+        Boolean learn,
+        @Pattern(regexp = "USD", message = "Solo se convierte desde dólares.") String originalCurrency,
+        @DecimalMin(value = "0.01") @Digits(integer = 17, fraction = 2) BigDecimal originalAmount
 ) {
 }

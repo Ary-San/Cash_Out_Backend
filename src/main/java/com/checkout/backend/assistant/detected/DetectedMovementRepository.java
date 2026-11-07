@@ -8,14 +8,26 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
+import org.springframework.transaction.annotation.Transactional;
 
 public interface DetectedMovementRepository extends JpaRepository<DetectedMovement, Long> {
 
     Optional<DetectedMovement> findByUserIdAndSourceAndFingerprint(Long userId, Source source, String fingerprint);
 
     Optional<DetectedMovement> findByIdAndUserId(Long id, Long userId);
+
+    /** "Volver a revisar el mes": los descartados de una fuente desde una fecha, para leerlos de nuevo. */
+    @Transactional
+    @Modifying
+    @Query("""
+            delete from DetectedMovement d
+            where d.userId = :userId and d.source = :source and d.occurredAt >= :since
+              and d.status = com.checkout.backend.assistant.detected.DetectedMovement.Status.DISCARDED
+            """)
+    int deleteDiscardedSince(@Param("userId") Long userId, @Param("source") Source source, @Param("since") LocalDateTime since);
 
     List<DetectedMovement> findByUserIdAndStatusInOrderByOccurredAtDesc(Long userId, Collection<Status> statuses);
 

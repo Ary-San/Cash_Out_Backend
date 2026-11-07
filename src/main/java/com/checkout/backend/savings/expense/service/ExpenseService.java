@@ -84,7 +84,7 @@ public class ExpenseService {
      */
     @Transactional(readOnly = true)
     public PageResponse<ExpenseResponse> list(User user, LocalDate from, LocalDate to,
-                                              ExpenseCategory category, String search,
+                                              ExpenseCategory category, String search, String currency,
                                               Pageable pageable) {
         DateRange.validate(from, to);
 
@@ -94,6 +94,9 @@ public class ExpenseService {
         }
         if (category != null) {
             spec = spec.and(ExpenseSpecifications.inCategory(category));
+        }
+        if ("USD".equals(currency) || "PEN".equals(currency)) {
+            spec = spec.and(ExpenseSpecifications.paidIn(currency));
         }
         String pattern = SearchTerm.toLikePattern(search);
         if (pattern != null) {

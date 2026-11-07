@@ -41,4 +41,9 @@ public class MovementResponse {
 
     private LocalDateTime createdAt;
 
+    /** "USD" si el gasto se pago en dolares (amount sigue en soles); null si fue en soles. */
+    private String originalCurrency;
+
+    private BigDecimal originalAmount;
+
 }

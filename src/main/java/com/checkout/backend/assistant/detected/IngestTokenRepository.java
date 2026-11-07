@@ -11,10 +11,7 @@ public interface IngestTokenRepository extends JpaRepository<IngestToken, Long> 
 
     Optional<IngestToken> findByUserId(Long userId);
 
-    /**
-     * El token del aviso, bloqueado: dos avisos simultaneos del mismo usuario (el atajo y el
-     * correo del mismo pago) se emparejan uno despues del otro y no crean dos movimientos.
-     */
+    /** El token del aviso, bloqueado para que dos avisos no actualicen su ultimo uso a la vez. */
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select t from IngestToken t where t.tokenHash = :hash")
     Optional<IngestToken> findByTokenHashForUpdate(@Param("hash") String hash);

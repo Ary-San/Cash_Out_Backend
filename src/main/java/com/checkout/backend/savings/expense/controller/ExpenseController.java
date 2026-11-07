@@ -52,6 +52,7 @@ public class ExpenseController {
      *       400 en el binding, con el parametro y el valor en el mensaje.</li>
      *   <li>{@code search}: texto que debe aparecer en la descripcion, sin
      *       distinguir mayusculas. Hasta 100 caracteres.</li>
+     *   <li>{@code currency}: {@code USD} (pagados en dolares) o {@code PEN}.</li>
      *   <li>{@code sort}: {@code date}, {@code amount} o {@code category}, con
      *       {@code ,asc} o {@code ,desc}. Por defecto, fecha descendente.</li>
      * </ul>
@@ -62,9 +63,10 @@ public class ExpenseController {
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
             @RequestParam(required = false) ExpenseCategory category,
             @RequestParam(required = false) String search,
+            @RequestParam(required = false) String currency,
             @PageableDefault(size = 20) Pageable pageable) {
         return ResponseEntity.ok(expenseService.list(
-                currentUser.requireCurrentUser(), from, to, category, search, pageable));
+                currentUser.requireCurrentUser(), from, to, category, search, currency, pageable));
     }
 
     /** GET /api/v1/expenses/{id} */

@@ -54,6 +54,16 @@ public class Expense {
     @Column(length = 255)
     private String description;
 
+    /** Si se pago en otra moneda (USD): amount queda en soles y esto guarda lo pagado y el tipo usado. */
+    @Column(name = "original_currency", length = 3)
+    private String originalCurrency;
+
+    @Column(name = "original_amount", precision = 19, scale = 2)
+    private BigDecimal originalAmount;
+
+    @Column(name = "exchange_rate", precision = 10, scale = 4)
+    private BigDecimal exchangeRate;
+
     @CreationTimestamp
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;

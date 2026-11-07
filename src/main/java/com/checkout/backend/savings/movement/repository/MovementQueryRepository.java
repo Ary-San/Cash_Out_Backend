@@ -76,15 +76,16 @@ public class MovementQueryRepository {
         }
 
         String sql = """
-                SELECT m.id, m.kind, m.label, m.category, m.amount, m.date, m.created_at
+                SELECT m.id, m.kind, m.label, m.category, m.amount, m.date, m.created_at, m.original_currency, m.original_amount
                 FROM (
                     SELECT i.id, 'INCOME' AS kind, i.source AS label, CAST(NULL AS VARCHAR(30)) AS category,
-                           i.amount, i.date, i.created_at
+                           i.amount, i.date, i.created_at,
+                           CAST(NULL AS VARCHAR(3)) AS original_currency, CAST(NULL AS NUMERIC(19,2)) AS original_amount
                     FROM incomes i
                     WHERE %s
                     UNION ALL
                     SELECT e.id, 'EXPENSE' AS kind, e.description AS label, e.category,
-                           e.amount, e.date, e.created_at
+                           e.amount, e.date, e.created_at, e.original_currency, e.original_amount
                     FROM expenses e
                     WHERE %s
                 ) m
@@ -101,6 +102,8 @@ public class MovementQueryRepository {
                 .amount(rs.getBigDecimal("amount"))
                 .date(rs.getObject("date", LocalDate.class))
                 .createdAt(rs.getObject("created_at", LocalDateTime.class))
+                .originalCurrency(rs.getString("original_currency"))
+                .originalAmount(rs.getBigDecimal("original_amount"))
                 .build());
         return new PageImpl<>(content, pageable, count);
     }

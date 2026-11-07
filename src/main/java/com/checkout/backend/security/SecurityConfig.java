@@ -66,6 +66,8 @@ public class SecurityConfig {
             // El atajo de iPhone o el correo reenviado no tienen sesion: se autentican con el
             // token personal en X-Cashout-Token, que valida IngestService.
             "/api/v1/ingest",
+            // Google redirige aqui el navegador sin el JWT; el "state" firmado identifica al usuario.
+            "/api/v1/gmail/callback",
             "/v3/api-docs/**",
             "/swagger-ui/**",
             "/swagger-ui.html"
