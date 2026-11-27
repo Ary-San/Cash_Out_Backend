@@ -38,9 +38,11 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
     private static final String BEARER_PREFIX = "Bearer ";
 
     private final JwtTokenProvider tokenProvider;
+    private final RevokedSessions revokedSessions;
 
-    public JwtAuthenticationFilter(JwtTokenProvider tokenProvider) {
+    public JwtAuthenticationFilter(JwtTokenProvider tokenProvider, RevokedSessions revokedSessions) {
         this.tokenProvider = tokenProvider;
+        this.revokedSessions = revokedSessions;
     }
 
     @Override
@@ -56,7 +58,8 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         if (token != null && SecurityContextHolder.getContext().getAuthentication() == null) {
             Claims claims = tokenProvider.parseToken(token);
 
-            if (claims != null) {
+            // Una sesion cerrada desde "Sesiones activas" no entra, aunque su token no haya vencido.
+            if (claims != null && !revokedSessions.contains(tokenProvider.extractSessionId(claims))) {
                 Set<Role> roles = tokenProvider.extractRoles(claims);
                 JwtPrincipal principal = new JwtPrincipal(
                         tokenProvider.extractUserId(claims), claims.getSubject());

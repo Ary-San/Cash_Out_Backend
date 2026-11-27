@@ -13,12 +13,14 @@ import com.checkout.backend.assistant.service.AssistantService;
 import com.checkout.backend.assistant.service.DraftConfirmationService;
 import com.checkout.backend.exceptions.ApiException;
 import com.checkout.backend.savings.expense.model.ExpenseCategory;
+import com.checkout.backend.security.RateLimiter;
 import com.checkout.backend.savings.expense.service.ExpenseService;
 import com.checkout.backend.savings.income.service.IncomeService;
 import com.checkout.backend.savings.service.SavingsService;
 import com.checkout.backend.token_wallet.service.TokenWalletService;
 import com.checkout.backend.user.model.Role;
 import com.checkout.backend.user.model.User;
+import com.checkout.backend.user.model.UserStatus;
 import com.checkout.backend.user.repository.UserRepository;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -59,6 +61,9 @@ public class WhatsAppService {
 
     static final Duration CODE_LIFETIME = Duration.ofMinutes(15);
     static final Duration UNDO_WINDOW = Duration.ofHours(1);
+    /** Codigos que puede probar un numero antes de tener que esperar. */
+    static final int MAX_CODE_ATTEMPTS = 5;
+    static final Duration CODE_ATTEMPTS_WINDOW = Duration.ofMinutes(15);
     private static final int MAX_TEXT = 500;
     private static final int MAX_REPLY = 1500;
     private static final Pattern CODE = Pattern.compile("\\bCO-?(\\d{6})\\b", Pattern.CASE_INSENSITIVE);
@@ -88,6 +93,7 @@ public class WhatsAppService {
     private final SavingsService savings;
     private final TokenWalletService wallet;
     private final FinanceAssistantService assistant;
+    private final RateLimiter rateLimiter;
     private final Clock clock;
     private final String number;
     private final String sandboxJoin;
@@ -97,9 +103,10 @@ public class WhatsAppService {
     public WhatsAppService(WhatsAppLinkRepository links, UserRepository users, AssistantService drafts,
                            DraftConfirmationService confirmations, ExpenseService expenses, IncomeService incomes,
                            SavingsService savings, TokenWalletService wallet, FinanceAssistantService assistant,
-                           Clock clock, TransactionTemplate transaction,
+                           RateLimiter rateLimiter, Clock clock, TransactionTemplate transaction,
                            @Value("${app.whatsapp.number:+14155238886}") String number,
                            @Value("${app.whatsapp.sandbox-join:}") String sandboxJoin) {
+        this.rateLimiter = rateLimiter;
         this.links = links;
         this.users = users;
         this.drafts = drafts;
@@ -170,6 +177,12 @@ public class WhatsAppService {
 
         Matcher code = CODE.matcher(text);
         if (code.find()) {
+            // Un codigo son seis digitos y vale quince minutos: probandolos desde un
+            // numero cualquiera, sin techo, acertar es cuestion de insistir.
+            if (!rateLimiter.tryAcquire("whatsapp-code:" + phone, MAX_CODE_ATTEMPTS, CODE_ATTEMPTS_WINDOW)) {
+                return "Probaste varios códigos seguidos. Espera unos minutos y pide uno nuevo en la app "
+                        + "(Perfil > WhatsApp).";
+            }
             return link(phone, "CO-" + code.group(1));
         }
 
@@ -179,7 +192,10 @@ public class WhatsAppService {
                     + "toca \"Vincular\" y mándame el código que te muestra.";
         }
         Optional<User> found = users.findById(link.get().getUserId());
-        if (found.isEmpty() || found.get().getRoles().contains(Role.GUEST)) {
+        // El numero sigue vinculado despues de bloquear o dar de baja una cuenta, asi
+        // que el estado se comprueba aqui: por este camino no hay sesion que revisar.
+        if (found.isEmpty() || found.get().getRoles().contains(Role.GUEST)
+                || found.get().getStatus() != UserStatus.ACTIVE) {
             return "Esta cuenta no puede registrar movimientos.";
         }
         User user = found.get();
@@ -349,7 +365,7 @@ public class WhatsAppService {
     }
 
     /** "+51999888777" a "+51 9•• ••• 777": basta para reconocerlo, sin mostrarlo entero. */
-    static String mask(String phone) {
+    public static String mask(String phone) {
         if (phone == null || phone.length() < 8) {
             return null;
         }

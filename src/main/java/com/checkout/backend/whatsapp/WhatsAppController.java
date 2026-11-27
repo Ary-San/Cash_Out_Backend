@@ -1,5 +1,9 @@
 package com.checkout.backend.whatsapp;
 
+import org.springframework.web.bind.annotation.RequestBody;
+
+import com.checkout.backend.user.model.User;
+
 import com.checkout.backend.user.service.CurrentUserProvider;
 import com.checkout.backend.whatsapp.WhatsAppService.Status;
 import jakarta.servlet.http.HttpServletRequest;
@@ -33,15 +37,20 @@ public class WhatsAppController {
     private static final Logger log = LoggerFactory.getLogger(WhatsAppController.class);
 
     private final WhatsAppService whatsapp;
+    private final WhatsAppReplies replies;
     private final CurrentUserProvider currentUser;
+    private final com.checkout.backend.user.service.ReauthenticationService reauthentication;
     private final String authToken;
     private final String webhookUrl;
 
-    public WhatsAppController(WhatsAppService whatsapp, CurrentUserProvider currentUser,
+    public WhatsAppController(WhatsAppService whatsapp, WhatsAppReplies replies, CurrentUserProvider currentUser,
+                              com.checkout.backend.user.service.ReauthenticationService reauthentication,
                               @Value("${app.whatsapp.twilio-auth-token:}") String authToken,
                               @Value("${app.whatsapp.webhook-url:}") String webhookUrl) {
         this.whatsapp = whatsapp;
+        this.replies = replies;
         this.currentUser = currentUser;
+        this.reauthentication = reauthentication;
         this.authToken = authToken;
         this.webhookUrl = webhookUrl;
     }
@@ -52,10 +61,22 @@ public class WhatsAppController {
         return ResponseEntity.ok(whatsapp.status(currentUser.requireCurrentUser()));
     }
 
-    /** POST /api/v1/whatsapp/link: un codigo para mandar desde WhatsApp (vale 15 minutos). */
+    /**
+     * POST /api/v1/whatsapp/link: un codigo para mandar desde WhatsApp (vale 15 minutos).
+     *
+     * Con verificacion en dos pasos pide tambien su codigo: un numero vinculado
+     * lee las finanzas por el asistente y sobrevive a cambiar la contrasena y a
+     * cerrar las sesiones, asi que no se puede crear con una sesion prestada.
+     */
     @PostMapping("/link")
-    public ResponseEntity<Status> link() {
-        return ResponseEntity.ok(whatsapp.newCode(currentUser.requireCurrentUser()));
+    public ResponseEntity<Status> link(@RequestBody(required = false) SecondFactor body) {
+        User user = currentUser.requireCurrentUser();
+        reauthentication.requireSecondFactor(user, "vincular tu WhatsApp", body == null ? null : body.twoFactorCode());
+        return ResponseEntity.ok(whatsapp.newCode(user));
+    }
+
+    /** El codigo de la app autenticadora, si la cuenta tiene verificacion en dos pasos. */
+    public record SecondFactor(String twoFactorCode) {
     }
 
     /** DELETE /api/v1/whatsapp: desvincula el numero. */
@@ -86,7 +107,11 @@ public class WhatsAppController {
             return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
         }
         String from = params.getOrDefault("From", "").replaceFirst("^whatsapp:", "");
-        String reply = whatsapp.handle(from, params.getOrDefault("Body", ""));
+        String body = params.getOrDefault("Body", "");
+        // Leer una frase con Claude puede pasarse de los quince segundos que Twilio
+        // espera, y entonces Twilio manda el mismo mensaje otra vez. El MessageSid
+        // es el que lo identifica para atenderlo una sola vez (ver WhatsAppReplies).
+        String reply = replies.replyTo(params.get("MessageSid"), () -> whatsapp.handle(from, body));
         return ResponseEntity.ok(twiml(reply));
     }
 

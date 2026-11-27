@@ -1,6 +1,7 @@
 package com.checkout.backend.user.controller;
 
 import com.checkout.backend.exceptions.UnauthenticatedException;
+import com.checkout.backend.security.RateLimiter;
 import com.checkout.backend.security.RefreshCookie;
 import com.checkout.backend.user.dto.AuthResponse;
 import com.checkout.backend.user.dto.GoogleLoginRequest;
@@ -12,6 +13,8 @@ import com.checkout.backend.user.dto.VerifyEmailRequest;
 import com.checkout.backend.user.service.AuthService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
+import java.time.Duration;
+import java.util.Locale;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -41,12 +44,36 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/auth")
 public class AuthController {
 
+    /**
+     * Limites de ritmo de las puertas que se pueden forzar probando.
+     *
+     * Son holgados a proposito: tienen que estorbar a quien prueba contrasenas en
+     * serie, no a una persona que se equivoco tres veces ni a un salon entero. Toda
+     * la red de la universidad sale a internet por la misma direccion, asi que los
+     * limites por direccion tienen que aguantar a una clase completa registrandose
+     * o entrando a la vez (la exposicion, por ejemplo). Lo que de verdad frena la
+     * fuerza bruta es el limite por correo; y lo que protege los creditos de
+     * Anthropic es el tope del dia de AiQuota, no el registro.
+     */
+    private static final Duration WINDOW = Duration.ofMinutes(5);
+    static final int LOGIN_PER_EMAIL = 10;
+    static final int LOGIN_PER_IP = 150;
+    static final int GOOGLE_PER_IP = 100;
+    private static final Duration SLOW_WINDOW = Duration.ofHours(1);
+    public static final int REGISTER_PER_IP = 60;
+    static final int RESEND_PER_IP = 30;
+    /** Como el login por direccion: un salon entero puede tener 2FA y entrar a la vez. */
+    static final int TWO_FACTOR_PER_IP = 150;
+    private static final String TOO_MANY = "Demasiados intentos. Espera unos minutos y vuelve a intentarlo.";
+
     private final AuthService authService;
     private final RefreshCookie refreshCookie;
+    private final RateLimiter rateLimiter;
 
-    public AuthController(AuthService authService, RefreshCookie refreshCookie) {
+    public AuthController(AuthService authService, RefreshCookie refreshCookie, RateLimiter rateLimiter) {
         this.authService = authService;
         this.refreshCookie = refreshCookie;
+        this.rateLimiter = rateLimiter;
     }
 
     /**
@@ -59,6 +86,10 @@ public class AuthController {
     @PostMapping("/register")
     public ResponseEntity<AuthResponse> register(@Valid @RequestBody RegisterUserRequest request,
                                                  HttpServletRequest http) {
+        // Cada cuenta nueva estrena fichas y cupo de IA, asi que crearlas en serie
+        // sale gratis para quien lo hace y caro para los creditos de Anthropic.
+        rateLimiter.check("register:" + RateLimiter.clientIp(http), REGISTER_PER_IP, SLOW_WINDOW,
+                "Se crearon varias cuentas desde esta red. Intenta de nuevo en un rato.");
         return respond(HttpStatus.CREATED, authService.register(request), http);
     }
 
@@ -70,6 +101,9 @@ public class AuthController {
      */
     @PostMapping("/login")
     public ResponseEntity<AuthResponse> login(@Valid @RequestBody LoginRequest request, HttpServletRequest http) {
+        String email = request.getEmail() == null ? "" : request.getEmail().strip().toLowerCase(Locale.ROOT);
+        rateLimiter.check("login:" + email, LOGIN_PER_EMAIL, WINDOW, TOO_MANY);
+        rateLimiter.check("login-ip:" + RateLimiter.clientIp(http), LOGIN_PER_IP, WINDOW, TOO_MANY);
         return respond(HttpStatus.OK, authService.login(request), http);
     }
 
@@ -82,6 +116,9 @@ public class AuthController {
     @PostMapping("/google")
     public ResponseEntity<AuthResponse> google(@Valid @RequestBody GoogleLoginRequest request,
                                                HttpServletRequest http) {
+        // El ID token no se puede adivinar, pero cada intento verifica una firma y,
+        // si es nuevo, crea una cuenta entera: tambien conviene un techo.
+        rateLimiter.check("google:" + RateLimiter.clientIp(http), GOOGLE_PER_IP, WINDOW, TOO_MANY);
         return respond(HttpStatus.OK, authService.loginWithGoogle(request.getCredential()), http);
     }
 
@@ -114,6 +151,26 @@ public class AuthController {
         return ResponseEntity.noContent().header(HttpHeaders.SET_COOKIE, refreshCookie.clear().toString()).build();
     }
 
+    /**
+     * POST /api/v1/auth/2fa/verify: el segundo paso del inicio de sesion. Recibe el
+     * desafio que devolvio el primero y el codigo de la app autenticadora (o uno de
+     * recuperacion), y recien entonces entrega los tokens.
+     *
+     * Cada desafio admite cinco intentos; ademas hay un techo por direccion para
+     * que no se puedan pedir desafios en serie y probar codigos con cada uno.
+     */
+    @PostMapping("/2fa/verify")
+    public ResponseEntity<AuthResponse> verifyTwoFactor(@Valid @RequestBody TwoFactorVerifyRequest request,
+                                                        HttpServletRequest http) {
+        rateLimiter.check("2fa-ip:" + RateLimiter.clientIp(http), TWO_FACTOR_PER_IP, WINDOW, TOO_MANY);
+        return respond(HttpStatus.OK, authService.completeTwoFactor(request.challenge(), request.code()), http);
+    }
+
+    public record TwoFactorVerifyRequest(
+            @jakarta.validation.constraints.NotBlank(message = "Falta el desafío del inicio de sesión.") String challenge,
+            @jakarta.validation.constraints.NotBlank(message = "Escribe el código de tu app autenticadora.") String code) {
+    }
+
     /** POST /api/v1/auth/verify-email: el enlace del correo. Verifica y deja la sesion abierta. */
     @PostMapping("/verify-email")
     public ResponseEntity<AuthResponse> verifyEmail(@Valid @RequestBody VerifyEmailRequest request,
@@ -128,7 +185,12 @@ public class AuthController {
      * correos estan registrados.
      */
     @PostMapping("/resend-verification")
-    public ResponseEntity<Void> resendVerification(@Valid @RequestBody ResendVerificationRequest request) {
+    public ResponseEntity<Void> resendVerification(@Valid @RequestBody ResendVerificationRequest request,
+                                                   HttpServletRequest http) {
+        // Sin techo, esta ruta publica sirve para llenar de correos la bandeja de
+        // cualquiera cuya direccion alguien conozca.
+        rateLimiter.check("resend:" + RateLimiter.clientIp(http), RESEND_PER_IP, SLOW_WINDOW,
+                "Pediste varios correos de confirmación. Revisa tu bandeja y espera unos minutos.");
         authService.resendVerification(request.email());
         return ResponseEntity.accepted().build();
     }

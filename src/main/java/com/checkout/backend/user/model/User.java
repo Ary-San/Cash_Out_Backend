@@ -103,6 +103,21 @@ public class User {
     @Column(name = "avatar_updated_at")
     private LocalDateTime avatarUpdatedAt;
 
+    /**
+     * Verificacion en dos pasos: el secreto TOTP cifrado con TOTP_KEY (nunca sale de
+     * la base ni de TwoFactorCodes). Con secreto y sin enabledAt, la activacion quedo
+     * a medio camino: se mostro el codigo QR pero no se confirmo el primer codigo.
+     */
+    @Column(name = "totp_secret")
+    private String totpSecret;
+
+    @Column(name = "totp_enabled_at")
+    private LocalDateTime totpEnabledAt;
+
+    /** El ultimo paso de 30 s aceptado: un codigo ya usado no sirve otra vez. */
+    @Column(name = "totp_last_step")
+    private Long totpLastStep;
+
     /** Identity is the primary key; two unsaved instances are only equal to themselves. */
     @Override
     public boolean equals(Object o) {
@@ -124,6 +139,11 @@ public class User {
 
     public boolean getGoogleLinked() {
         return googleSubject != null;
+    }
+
+    /** Para UserResponse: si al entrar pide el codigo de la app autenticadora. */
+    public boolean getTwoFactorEnabled() {
+        return totpEnabledAt != null;
     }
 
 }

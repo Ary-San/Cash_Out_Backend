@@ -1,14 +1,17 @@
 package com.checkout.backend.user.controller;
 
 import com.checkout.backend.user.dto.ChangePasswordRequest;
+import com.checkout.backend.user.dto.DeleteAccountRequest;
 import com.checkout.backend.user.dto.UpdateRolesRequest;
 import com.checkout.backend.user.dto.UpdateStatusRequest;
 import com.checkout.backend.user.dto.UpdateUserRequest;
 import com.checkout.backend.user.dto.UserResponse;
+import com.checkout.backend.user.model.User;
 import com.checkout.backend.user.service.AccountDeletionService;
 import com.checkout.backend.user.service.AvatarService;
 import com.checkout.backend.user.service.AvatarService.Avatar;
 import com.checkout.backend.user.service.CurrentUserProvider;
+import com.checkout.backend.user.service.ReauthenticationService;
 import com.checkout.backend.user.service.UserService;
 import jakarta.validation.Valid;
 import java.util.List;
@@ -43,13 +46,15 @@ public class UserController {
     private final AvatarService avatarService;
     private final CurrentUserProvider currentUser;
     private final AccountDeletionService accountDeletion;
+    private final ReauthenticationService reauthentication;
 
     public UserController(UserService userService, AvatarService avatarService, CurrentUserProvider currentUser,
-                          AccountDeletionService accountDeletion) {
+                          AccountDeletionService accountDeletion, ReauthenticationService reauthentication) {
         this.userService = userService;
         this.avatarService = avatarService;
         this.currentUser = currentUser;
         this.accountDeletion = accountDeletion;
+        this.reauthentication = reauthentication;
     }
 
     /** GET /api/v1/users/me */
@@ -93,10 +98,26 @@ public class UserController {
         return ResponseEntity.noContent().build();
     }
 
-    /** DELETE /api/v1/users/me: elimina la cuenta y todos sus datos. No se puede deshacer. */
+    /**
+     * DELETE /api/v1/users/me: elimina la cuenta y todos sus datos. No se puede deshacer.
+     *
+     * Pide la contrasena —o volver a entrar con Google, si la cuenta no tiene
+     * contrasena— por el mismo motivo que la pide el cambio de contrasena: el token
+     * de acceso dice que alguien entro con esta cuenta, no que sea su dueno ahora.
+     * Aqui lo que esta en juego es el historial completo y no hay vuelta atras, asi
+     * que es el peor sitio de la API para confiar solo en el token.
+     *
+     * El cuerpo es opcional en la firma para que un cliente que todavia no lo manda
+     * reciba un 400 con el mensaje de que falta la contrasena, en vez de un error
+     * del contenedor que no explica nada.
+     */
     @DeleteMapping("/me")
-    public ResponseEntity<Void> deleteMe() {
-        accountDeletion.delete(currentUser.requireCurrentUser());
+    public ResponseEntity<Void> deleteMe(@RequestBody(required = false) DeleteAccountRequest request) {
+        User user = currentUser.requireCurrentUser();
+        DeleteAccountRequest proof = request == null ? new DeleteAccountRequest(null, null, null) : request;
+        reauthentication.confirm(user, "eliminar tu cuenta", proof.password(), proof.googleCredential(),
+                proof.twoFactorCode());
+        accountDeletion.delete(user);
         return ResponseEntity.noContent().build();
     }
 

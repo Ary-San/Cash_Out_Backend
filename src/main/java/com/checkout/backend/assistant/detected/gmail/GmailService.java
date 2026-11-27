@@ -4,6 +4,7 @@ import com.checkout.backend.assistant.detected.DetectedDtos.IngestRequest;
 import com.checkout.backend.assistant.detected.DetectedMovement.Source;
 import com.checkout.backend.assistant.detected.DetectedMovementRepository;
 import com.checkout.backend.assistant.detected.IngestService;
+import com.checkout.backend.exceptions.ForbiddenException;
 import com.checkout.backend.exceptions.InvalidRequestException;
 import com.checkout.backend.exceptions.ResourceNotFoundException;
 import com.checkout.backend.security.JwtProperties;
@@ -50,13 +51,18 @@ public class GmailService {
     private final TokenCipher cipher;
     private final IngestService ingest;
     private final DetectedMovementRepository detected;
+    private final GmailPendingGrants pending;
+    private final GmailReturnTargets returnTargets;
     private final Clock clock;
     private final String frontendUrl;
     private final byte[] stateKey;
 
     public GmailService(GmailProperties properties, GmailClient google, GmailConnectionRepository connections,
-                        TokenCipher cipher, IngestService ingest, DetectedMovementRepository detected, Clock clock, JwtProperties jwt,
+                        TokenCipher cipher, IngestService ingest, DetectedMovementRepository detected,
+                        GmailPendingGrants pending, GmailReturnTargets returnTargets, Clock clock, JwtProperties jwt,
                         @Value("${app.frontend-url}") String frontendUrl) {
+        this.pending = pending;
+        this.returnTargets = returnTargets;
         this.properties = properties;
         this.google = google;
         this.connections = connections;
@@ -82,41 +88,83 @@ public class GmailService {
                 .orElse(new Status(properties.configured(), false, null, null, null));
     }
 
-    /** La direccion de Google para dar el permiso de solo lectura. */
+    /** La direccion de Google para dar el permiso de solo lectura, con la vuelta a la web. */
     public String connectUrl(User user) {
+        return connectUrl(user, null);
+    }
+
+    /**
+     * Igual, pero si lo pide la app, la vuelta va a la app (validada en
+     * GmailReturnTargets) y viaja firmada dentro del "state": Google la devuelve
+     * tal cual y nadie la puede cambiar en el camino.
+     */
+    public String connectUrl(User user, String returnTo) {
         requireConfigured();
+        String target = returnTargets.validate(returnTo);
         return "https://accounts.google.com/o/oauth2/v2/auth?response_type=code&access_type=offline&prompt=consent"
                 + "&include_granted_scopes=true"
                 + "&client_id=" + encode(properties.clientId())
                 + "&redirect_uri=" + encode(properties.redirectUri())
                 + "&scope=" + encode(SCOPE)
-                + "&state=" + encode(state(user.getId()));
+                + "&state=" + encode(state(user.getId(), target));
     }
 
     /**
-     * Google vuelve aqui con el codigo. Devuelve a donde redirigir: Perfil con el resultado.
-     * No necesita sesion: el "state" firmado dice de que usuario es el permiso.
+     * Google vuelve aqui con el codigo. Devuelve a donde redirigir: Perfil, con un
+     * ticket que la web confirma enseguida.
+     *
+     * No guarda nada todavia, y eso es justamente el punto. Esta peticion llega sin
+     * sesion —Google redirige el navegador— asi que lo unico que dice de quien es
+     * el permiso es el "state" firmado, y una direccion se puede compartir: quien
+     * pedia conectar su propio Gmail podia mandarle esa direccion a otra persona y,
+     * si ella aceptaba, quedarse con el permiso de leer su correo. El codigo queda
+     * en espera (GmailPendingGrants) y la conexion se completa en {@link #confirm},
+     * donde si hay una sesion con la que comparar.
+     */
+    public String callback(String code, String state, String error) {
+        Optional<StateData> data = readState(state);
+        // Sin un state valido no se sabe si lo pidio la app: el error vuelve a la web.
+        String back = data.map(StateData::returnTo).orElse(null);
+        String base = back != null ? back : frontendUrl + "/perfil";
+        String join = base.contains("?") ? "&" : "?";
+        if (error != null || code == null || data.isEmpty()) {
+            return base + join + "gmail=" + (error != null ? "cancelado" : "error");
+        }
+        return base + join + "gmail=confirmar&ticket=" + encode(pending.remember(data.get().userId(), code));
+    }
+
+    /**
+     * Completa la conexion: canjea el codigo que quedo esperando y guarda el
+     * permiso cifrado.
+     *
+     * Comprueba lo que el callback no podia: que quien confirma es el mismo usuario
+     * que pidio conectar. Si no coinciden, el codigo se descarta sin canjearlo y
+     * caduca solo en Google, asi que del intento no queda ningun permiso.
      */
     @Transactional
-    public String callback(String code, String state, String error) {
-        Optional<Long> userId = userFromState(state);
-        if (error != null || code == null || userId.isEmpty()) {
-            return frontendUrl + "/perfil?gmail=" + (error != null ? "cancelado" : "error");
+    public Status confirm(User user, String ticket) {
+        GmailPendingGrants.Pending waiting = pending.take(ticket)
+                .orElseThrow(() -> new InvalidRequestException("La conexión con Gmail venció. Vuelve a conectarlo."));
+        if (waiting.userId() != user.getId()) {
+            log.warn("Un permiso de Gmail pedido por el usuario {} lo confirmo el usuario {}: se descarta.",
+                    waiting.userId(), user.getId());
+            throw new ForbiddenException("Ese permiso de Gmail se pidió desde otra cuenta.");
         }
         try {
-            GmailClient.Grant grant = google.exchangeCode(code);
-            GmailConnection connection = connections.findByUserId(userId.get()).orElseGet(GmailConnection::new);
-            connection.setUserId(userId.get());
+            GmailClient.Grant grant = google.exchangeCode(waiting.code());
+            GmailConnection connection = connections.findByUserId(user.getId()).orElseGet(GmailConnection::new);
+            connection.setUserId(user.getId());
             connection.setEmail(grant.email());
             connection.setRefreshToken(cipher.encrypt(grant.refreshToken()));
             connection.setStatus(GmailConnection.Status.ACTIVE);
             // Se lee desde ahora; traer lo anterior del mes lo decide el usuario (scanMonth).
             connection.setLastCheckedAt(LocalDateTime.now(clock));
             connections.save(connection);
-            return frontendUrl + "/perfil?gmail=conectado";
+            return new Status(properties.configured(), true, connection.getEmail(), connection.getStatus().name(),
+                    connection.getLastCheckedAt());
         } catch (RuntimeException e) {
             log.warn("No se pudo conectar Gmail: {}", e.getMessage());
-            return frontendUrl + "/perfil?gmail=error";
+            throw new InvalidRequestException("No pudimos conectar Gmail. Inténtalo de nuevo.");
         }
     }
 
@@ -225,16 +273,29 @@ public class GmailService {
         }
     }
 
-    /** "userId.vence.azar.firma": Google lo devuelve tal cual y prueba que el permiso lo pidio ese usuario. */
-    private String state(long userId) {
+    /** De quien es el permiso y, si lo pidio la app, a donde vuelve. */
+    record StateData(long userId, String returnTo) {
+    }
+
+    /**
+     * "userId.vence.azar[.vuelta].firma": Google lo devuelve tal cual y prueba que el
+     * permiso lo pidio ese usuario. La vuelta de la app va en base64 (lleva puntos).
+     */
+    private String state(long userId, String returnTo) {
         byte[] nonce = new byte[12];
         RANDOM.nextBytes(nonce);
         String body = userId + "." + (Instant.now(clock).getEpochSecond() + STATE_SECONDS) + "."
-                + Base64.getUrlEncoder().withoutPadding().encodeToString(nonce);
+                + Base64.getUrlEncoder().withoutPadding().encodeToString(nonce)
+                + (returnTo == null ? "" : "." + Base64.getUrlEncoder().withoutPadding()
+                        .encodeToString(returnTo.getBytes(StandardCharsets.UTF_8)));
         return body + "." + sign(body);
     }
 
     Optional<Long> userFromState(String state) {
+        return readState(state).map(StateData::userId);
+    }
+
+    Optional<StateData> readState(String state) {
         if (state == null) return Optional.empty();
         int cut = state.lastIndexOf('.');
         if (cut < 0) return Optional.empty();
@@ -244,9 +305,14 @@ public class GmailService {
         }
         String[] parts = body.split("\\.");
         try {
-            if (parts.length != 3 || Long.parseLong(parts[1]) < Instant.now(clock).getEpochSecond()) return Optional.empty();
-            return Optional.of(Long.parseLong(parts[0]));
-        } catch (NumberFormatException e) {
+            if ((parts.length != 3 && parts.length != 4) || Long.parseLong(parts[1]) < Instant.now(clock).getEpochSecond()) {
+                return Optional.empty();
+            }
+            String returnTo = parts.length == 4
+                    ? new String(Base64.getUrlDecoder().decode(parts[3]), StandardCharsets.UTF_8) : null;
+            return Optional.of(new StateData(Long.parseLong(parts[0]), returnTo));
+        } catch (IllegalArgumentException e) {
+            // Un numero o un base64 roto: el state no sirve.
             return Optional.empty();
         }
     }

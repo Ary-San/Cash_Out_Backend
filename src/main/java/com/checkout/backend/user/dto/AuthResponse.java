@@ -34,4 +34,13 @@ public class AuthResponse {
     /** true si hay que abrir el enlace del correo antes de poder entrar. */
     private Boolean emailVerificationRequired;
 
+    /**
+     * true si la contrasena (o Google) estaba bien pero la cuenta tiene verificacion
+     * en dos pasos: no hay tokens todavia, solo el desafio para POST /auth/2fa/verify.
+     */
+    private Boolean twoFactorRequired;
+
+    /** El desafio de un solo uso (5 minutos) que acompana al codigo. */
+    private String twoFactorChallenge;
+
 }

@@ -9,6 +9,7 @@ import com.checkout.backend.assistant.detected.DetectedDtos.IngestResponse;
 import com.checkout.backend.assistant.detected.DetectedMovement.Status;
 import com.checkout.backend.assistant.parser.MovementTextParser;
 import com.checkout.backend.assistant.parser.ParsedMovement;
+import com.checkout.backend.exceptions.ForbiddenException;
 import com.checkout.backend.exceptions.InvalidRequestException;
 import com.checkout.backend.exceptions.UnauthenticatedException;
 import com.checkout.backend.assistant.parser.ParsedMovement.Currency;
@@ -16,6 +17,10 @@ import com.checkout.backend.savings.exchange.ExchangeRateService;
 import com.checkout.backend.savings.expense.repository.ExpenseRepository;
 import com.checkout.backend.savings.income.repository.IncomeRepository;
 import com.checkout.backend.savings.repository.SavingsRepository;
+import com.checkout.backend.user.model.Role;
+import com.checkout.backend.user.model.User;
+import com.checkout.backend.user.model.UserStatus;
+import com.checkout.backend.user.repository.UserRepository;
 import java.math.BigDecimal;
 import java.text.Normalizer;
 import java.time.Clock;
@@ -47,6 +52,7 @@ public class IngestService {
     private static final int MAX_DESCRIPTION = 255;
 
     private final IngestTokenRepository tokens;
+    private final UserRepository users;
     private final DetectedMovementRepository detected;
     private final IngestFingerprint fingerprints;
     private final MovementTextParser parser;
@@ -57,11 +63,12 @@ public class IngestService {
     private final ExchangeRateService exchange;
     private final Clock clock;
 
-    public IngestService(IngestTokenRepository tokens, DetectedMovementRepository detected,
+    public IngestService(IngestTokenRepository tokens, UserRepository users, DetectedMovementRepository detected,
                          IngestFingerprint fingerprints, MovementTextParser parser, ClassificationService classifier,
                          ExpenseRepository expenses, IncomeRepository incomes, SavingsRepository savings,
                          ExchangeRateService exchange, Clock clock) {
         this.tokens = tokens;
+        this.users = users;
         this.detected = detected;
         this.fingerprints = fingerprints;
         this.parser = parser;
@@ -91,6 +98,7 @@ public class IngestService {
      */
     @Transactional
     public IngestResponse ingestFor(long userId, IngestRequest request) {
+        requireCanRecord(userId);
         savings.findByUserIdForUpdate(userId);
 
         // Capa 1: el mismo aviso otra vez.
@@ -190,6 +198,24 @@ public class IngestService {
         return Arrays.stream(plain.split("[^a-z0-9]+"))
                 .filter(w -> w.length() >= 3)
                 .collect(Collectors.toSet());
+    }
+
+    /**
+     * Una cuenta bloqueada o dada de baja no registra nada, ni por el atajo del
+     * telefono ni por el correo.
+     *
+     * Va aqui, y no en el controller, porque estos avisos no llegan con una sesion
+     * que la seguridad por ruta pueda revisar: el atajo trae un token personal y la
+     * lectura de Gmail corre sola en el servidor. Las dos cosas siguen existiendo
+     * despues de bloquear una cuenta, asi que sin esta comprobacion serian dos
+     * puertas que nadie se acordo de cerrar.
+     */
+    private void requireCanRecord(long userId) {
+        User user = users.findById(userId)
+                .orElseThrow(() -> new UnauthenticatedException("Esta cuenta ya no existe."));
+        if (user.getStatus() != UserStatus.ACTIVE || user.getRoles().contains(Role.GUEST)) {
+            throw new ForbiddenException("Esta cuenta no puede registrar movimientos.");
+        }
     }
 
     private static String trim(String text) {

@@ -36,4 +36,7 @@ public class ChangePasswordRequest {
             regexp = "^(?=.*[a-z])(?=.*[A-Z])(?=.*\\d)(?=.*[^A-Za-z0-9]).+$",
             message = "La contrasena debe incluir minuscula, mayuscula, digito y simbolo.")
     private String newPassword;
+
+    /** El codigo de la app autenticadora, si la cuenta tiene verificacion en dos pasos. */
+    private String twoFactorCode;
 }

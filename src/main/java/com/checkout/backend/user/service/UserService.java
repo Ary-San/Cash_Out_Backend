@@ -29,15 +29,18 @@ public class UserService {
     private final RefreshTokenService refreshTokenService;
     private final PasswordEncoder passwordEncoder;
     private final ModelMapper mapper;
+    private final ReauthenticationService reauthentication;
 
     public UserService(UserRepository userRepository,
                        RefreshTokenService refreshTokenService,
                        PasswordEncoder passwordEncoder,
-                       ModelMapper mapper) {
+                       ModelMapper mapper,
+                       ReauthenticationService reauthentication) {
         this.userRepository = userRepository;
         this.refreshTokenService = refreshTokenService;
         this.passwordEncoder = passwordEncoder;
         this.mapper = mapper;
+        this.reauthentication = reauthentication;
     }
 
     public UserResponse toResponse(User user) {
@@ -87,6 +90,8 @@ public class UserService {
         if (!passwordEncoder.matches(request.getCurrentPassword(), user.getPasswordHash())) {
             throw new UnauthenticatedException("La contrasena actual no es correcta.");
         }
+        // Con verificacion en dos pasos, la contrasena sola no alcanza para cambiarla.
+        reauthentication.requireSecondFactor(user, "cambiar tu contraseña", request.getTwoFactorCode());
 
         user.setPasswordHash(passwordEncoder.encode(request.getNewPassword()));
         userRepository.save(user);

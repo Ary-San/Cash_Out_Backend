@@ -33,7 +33,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @TestPropertySource(properties = {
         "app.whatsapp.twilio-auth-token=token-de-prueba",
         "app.whatsapp.webhook-url=https://cashout.test/api/v1/whatsapp/twilio",
-        "app.whatsapp.sandbox-join=palabra-clave"})
+        "app.whatsapp.sandbox-join=palabra-clave",
+        // Encendidos solo aqui (la suite los apaga) para probar el tope de intentos
+        // de codigo. Los conteos se borran entre casos, en cleanUp.
+        "security.rate-limit.enabled=true"})
 class WhatsAppApiTest {
 
     private static final JsonMapper JSON = JsonMapper.builder().build();
@@ -42,8 +45,11 @@ class WhatsAppApiTest {
 
     @Autowired private MockMvc mockMvc;
     @Autowired private JdbcTemplate jdbc;
+    @Autowired private WhatsAppReplies replies;
+    @Autowired private com.checkout.backend.security.RateLimiter rateLimiter;
 
     private String token;
+    private int sent;
 
     @BeforeEach
     void setUp() throws Exception {
@@ -58,6 +64,12 @@ class WhatsAppApiTest {
     @AfterEach
     void cleanUp() {
         DatabaseCleaner.clean(jdbc);
+        // El recuerdo de los mensajes atendidos vive en memoria y el contexto se
+        // comparte entre casos: sin esto, un MessageSid repetido en otro test
+        // recibiria la respuesta del anterior, y los intentos de codigo de un caso
+        // contarian en el siguiente.
+        replies.clear();
+        rateLimiter.clear();
     }
 
     @Test
@@ -95,6 +107,32 @@ class WhatsAppApiTest {
     }
 
     @Test
+    @DisplayName("Si Twilio reintenta el mismo mensaje, el gasto se anota una sola vez y responde lo mismo")
+    void aRetryIsNotRecordedTwice() throws Exception {
+        JsonNode code = JSON.readTree(mockMvc.perform(post("/api/v1/whatsapp/link").header("Authorization", token))
+                .andReturn().getResponse().getContentAsString());
+        whatsapp("mi codigo es " + code.get("code").asString());
+
+        String first = whatsapp("taxi 12", "SM-reintentado");
+        String retry = whatsapp("taxi 12", "SM-reintentado");
+
+        assertThat(first).contains("Anoté").contains("Taxi: S/ 12.00");
+        assertThat(retry).isEqualTo(first);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM expenses", Integer.class)).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("Probar codigos desde el mismo numero se corta despues de unos intentos")
+    void stopsGuessingLinkCodes() throws Exception {
+        for (int attempt = 0; attempt < WhatsAppService.MAX_CODE_ATTEMPTS; attempt++) {
+            assertThat(whatsapp("CO-00000" + attempt)).contains("no es válido");
+        }
+
+        assertThat(whatsapp("CO-123456")).contains("Probaste varios códigos");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM whatsapp_links WHERE phone IS NOT NULL", Integer.class)).isZero();
+    }
+
+    @Test
     @DisplayName("Sin una firma valida de Twilio no se atiende el mensaje")
     void badSignature() throws Exception {
         mockMvc.perform(form(Map.of("From", "whatsapp:" + PHONE, "Body", "taxi 12")).header("X-Twilio-Signature", "falsa"))
@@ -110,11 +148,16 @@ class WhatsAppApiTest {
         assertThat(WhatsAppService.mask("+51999888777")).isEqualTo("+51 9•• ••• 777");
     }
 
+    /** Cada mensaje con su propio MessageSid, como los manda Twilio. */
     private String whatsapp(String body) throws Exception {
+        return whatsapp(body, "SM" + ++sent);
+    }
+
+    private String whatsapp(String body, String messageSid) throws Exception {
         Map<String, String> params = new LinkedHashMap<>();
         params.put("From", "whatsapp:" + PHONE);
         params.put("Body", body);
-        params.put("MessageSid", "SM123");
+        params.put("MessageSid", messageSid);
         String xml = mockMvc.perform(form(params)
                         .header("X-Twilio-Signature", TwilioSignature.sign("token-de-prueba", URL, params)))
                 .andExpect(status().isOk())

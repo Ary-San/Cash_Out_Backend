@@ -153,10 +153,18 @@ class UserAdministrationApiTest {
     void reactivatingRestoresAccess() throws Exception {
         setStatus(anaId, "BLOCKED").andExpect(status().isOk());
         setStatus(anaId, "ACTIVE").andExpect(status().isOk());
-        loginAttempt("ana@utec.edu.pe").andExpect(status().isOk());
+        // Bloquear corto sus sesiones en el acto, tambien el token de acceso de antes:
+        // se entra de nuevo y se usa el token nuevo.
+        mockMvc.perform(withToken(get("/api/v1/users/me"), ana.get("accessToken").asString()))
+                .andExpect(status().isUnauthorized());
+        String fresh = JSON.readTree(loginAttempt("ana@utec.edu.pe").andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString()).get("accessToken").asString();
 
-        // Eliminar la cuenta la borra: no queda nada que reactivar.
-        mockMvc.perform(withToken(delete("/api/v1/users/me"), ana.get("accessToken").asString()))
+        // Eliminar la cuenta la borra: no queda nada que reactivar. Pide la
+        // contrasena, igual que cambiarla (ver UserController.deleteMe).
+        mockMvc.perform(withToken(delete("/api/v1/users/me"), fresh)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"password\":\"" + PASSWORD + "\"}"))
                 .andExpect(status().isNoContent());
         loginAttempt("ana@utec.edu.pe").andExpect(status().isUnauthorized());
         setStatus(anaId, "ACTIVE").andExpect(status().isNotFound());

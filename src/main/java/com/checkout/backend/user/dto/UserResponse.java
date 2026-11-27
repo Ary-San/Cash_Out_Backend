@@ -49,6 +49,9 @@ public class UserResponse {
     /** La cuenta entra con "Continuar con Google". */
     private boolean googleLinked;
 
+    /** Pide el codigo de la app autenticadora al entrar. */
+    private boolean twoFactorEnabled;
+
     /** Confirmo su correo. */
     private boolean emailVerified;
 

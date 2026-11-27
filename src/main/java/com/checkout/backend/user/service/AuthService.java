@@ -20,6 +20,8 @@ import com.checkout.backend.user.model.Role;
 import com.checkout.backend.user.model.User;
 import com.checkout.backend.user.model.UserStatus;
 import com.checkout.backend.user.repository.UserRepository;
+import com.checkout.backend.user.twofactor.TwoFactorChallenges;
+import com.checkout.backend.user.twofactor.TwoFactorCodes;
 import com.checkout.backend.user.verification.EmailVerificationService;
 import java.util.EnumSet;
 import org.modelmapper.ModelMapper;
@@ -55,6 +57,9 @@ public class AuthService {
     private final ModelMapper mapper;
     private final GoogleTokenVerifier googleVerifier;
     private final EmailVerificationService emailVerification;
+    private final TwoFactorChallenges challenges;
+    private final TwoFactorCodes twoFactor;
+    private final LoginAlerts loginAlerts;
 
     public AuthService(UserRepository userRepository,
                        PasswordEncoder passwordEncoder,
@@ -67,7 +72,10 @@ public class AuthService {
                        PortfolioService portfolioService,
                        ModelMapper mapper,
                        GoogleTokenVerifier googleVerifier,
-                       EmailVerificationService emailVerification) {
+                       EmailVerificationService emailVerification,
+                       TwoFactorChallenges challenges,
+                       TwoFactorCodes twoFactor,
+                       LoginAlerts loginAlerts) {
         this.userRepository = userRepository;
         this.passwordEncoder = passwordEncoder;
         this.authenticationManager = authenticationManager;
@@ -80,6 +88,9 @@ public class AuthService {
         this.mapper = mapper;
         this.googleVerifier = googleVerifier;
         this.emailVerification = emailVerification;
+        this.challenges = challenges;
+        this.twoFactor = twoFactor;
+        this.loginAlerts = loginAlerts;
     }
 
     /**
@@ -131,7 +142,7 @@ public class AuthService {
                     .emailVerificationRequired(true)
                     .build();
         }
-        return buildAuthResponse(user);
+        return startSession(user);
     }
 
     /**
@@ -164,7 +175,7 @@ public class AuthService {
         if (user.getStatus() != UserStatus.ACTIVE) {
             throw new UnauthenticatedException("Credenciales inválidas.");
         }
-        return buildAuthResponse(user);
+        return startSession(user);
     }
 
     /**
@@ -229,7 +240,7 @@ public class AuthService {
         if (emailVerification.required() && !user.isEmailVerified()) {
             throw new ForbiddenException("Confirma tu correo para entrar: abre el enlace que te enviamos.");
         }
-        return buildAuthResponse(user);
+        return startSession(user);
     }
 
     /** Abre el enlace del correo: confirma la cuenta y deja la sesion iniciada. */
@@ -239,7 +250,7 @@ public class AuthService {
         if (user.getStatus() != UserStatus.ACTIVE) {
             throw new UnauthenticatedException("Credenciales inválidas.");
         }
-        return buildAuthResponse(user);
+        return startSession(user);
     }
 
     /** Manda otro enlace. No avisa si el correo no existe o ya esta confirmado, para no revelarlo. */
@@ -257,7 +268,8 @@ public class AuthService {
      */
     @Transactional
     public AuthResponse refresh(String refreshToken) {
-        return buildAuthResponse(refreshTokenService.rotate(refreshToken));
+        var rotated = refreshTokenService.rotateSession(refreshToken);
+        return buildAuthResponse(rotated.getUser(), rotated);
     }
 
     /**
@@ -271,10 +283,68 @@ public class AuthService {
         refreshTokenService.revoke(refreshToken);
     }
 
+    /**
+     * Abre la sesion, o la deja a medio camino si la cuenta tiene verificacion en
+     * dos pasos.
+     *
+     * Es el unico punto por el que entran el login, Google, el enlace del correo y
+     * el registro, a proposito: si el desafio estuviera en cada uno, la primera
+     * puerta nueva que alguien agregara quedaria sin candado. refresh no pasa por
+     * aqui porque renueva una sesion que ya cumplio los dos pasos.
+     */
+    private AuthResponse startSession(User user) {
+        if (twoFactor.enabled(user)) {
+            return AuthResponse.builder()
+                    .twoFactorRequired(true)
+                    .twoFactorChallenge(challenges.create(user.getId()))
+                    .build();
+        }
+        return buildAuthResponse(user);
+    }
+
+    /**
+     * El segundo paso: el desafio que dejo el primero y el codigo de la app (o uno
+     * de recuperacion). Un codigo incorrecto gasta un intento del desafio; al quinto
+     * hay que volver a poner la contrasena.
+     */
+    @Transactional
+    public AuthResponse completeTwoFactor(String challenge, String code) {
+        Long userId = challenges.owner(challenge)
+                .orElseThrow(() -> new UnauthenticatedException("El inicio de sesión venció. Vuelve a entrar."));
+        User user = userRepository.findById(userId)
+                .filter(found -> found.getStatus() == UserStatus.ACTIVE)
+                .orElseThrow(() -> new UnauthenticatedException("Credenciales inválidas."));
+        if (!twoFactor.verify(user, code)) {
+            challenges.fail(challenge);
+            throw new UnauthenticatedException("El código no es correcto o ya se usó.");
+        }
+        challenges.consume(challenge);
+        return buildAuthResponse(user);
+    }
+
+    /** Una sesion nueva, sin desafio: para quien ya probo los dos pasos (por ejemplo, al activar 2FA). */
+    @Transactional
+    public AuthResponse issueSession(User user) {
+        return buildAuthResponse(user);
+    }
+
     private AuthResponse buildAuthResponse(User user) {
+        return buildAuthResponse(user, null);
+    }
+
+    /**
+     * La sesion: un inicio nuevo, o la misma sesion renovada (continuing). El token de
+     * acceso lleva el id de la sesion. Un inicio desde un dispositivo o lugar nuevo
+     * avisa por correo: es la alarma si alguien entro a la cuenta.
+     */
+    private AuthResponse buildAuthResponse(User user, com.checkout.backend.token_wallet.refresh_token.model.RefreshToken continuing) {
+        RefreshTokenService.Issued issued = refreshTokenService.issueFor(user, continuing);
+        if (issued.unfamiliar()) {
+            loginAlerts.newSignIn(user, issued.device(), issued.location());
+        }
         return AuthResponse.builder()
-                .accessToken(tokenProvider.generateAccessToken(user))
-                .refreshToken(refreshTokenService.issue(user))
+                .accessToken(tokenProvider.generateAccessToken(user, issued.sessionId()))
+                .refreshToken(issued.token())
                 .tokenType("Bearer")
                 .expiresIn(tokenProvider.accessTokenExpiresInSeconds())
                 .user(mapper.map(user, UserResponse.class))

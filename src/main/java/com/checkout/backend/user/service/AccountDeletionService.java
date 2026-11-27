@@ -52,6 +52,7 @@ public class AccountDeletionService {
             "DELETE FROM incomes WHERE user_id = ?",
             "DELETE FROM savings WHERE user_id = ?",
             // La cuenta.
+            "DELETE FROM totp_recovery_codes WHERE user_id = ?",
             "DELETE FROM refresh_tokens WHERE user_id = ?",
             "DELETE FROM email_verification_tokens WHERE user_id = ?",
             "DELETE FROM user_avatars WHERE user_id = ?",

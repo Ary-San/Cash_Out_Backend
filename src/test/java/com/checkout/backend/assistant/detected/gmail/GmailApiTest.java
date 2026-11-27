@@ -187,6 +187,67 @@ class GmailApiTest {
         mockMvc.perform(post("/api/v1/gmail/scan").header("Authorization", session)).andExpect(status().isNotFound());
     }
 
+    @Test
+    @DisplayName("El permiso que pidio una cuenta no lo puede confirmar otra, y el codigo ni se canjea")
+    void rejectsAGrantConfirmedByAnotherAccount() throws Exception {
+        String otra = "Bearer " + JSON.readTree(mockMvc.perform(post("/api/v1/auth/register")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"Beto\",\"email\":\"beto@utec.edu.pe\",\"password\":\"Secreto123!\"}"))
+                .andReturn().getResponse().getContentAsString()).get("accessToken").asString();
+        String ticket = ticketFor(session);
+
+        confirm(otra, ticket).andExpect(status().isForbidden());
+
+        verify(google, org.mockito.Mockito.never()).exchangeCode(anyString());
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM gmail_connections", Integer.class)).isZero();
+        // El ticket se gasta en el intento: ni el dueno lo puede reusar despues.
+        confirm(session, ticket).andExpect(status().isBadRequest());
+    }
+
+    @Test
+    @DisplayName("Desde la app, el permiso vuelve a la app con el ticket, y la app lo confirma con su sesion")
+    void returnsToTheApp() throws Exception {
+        String back = "exp://u.expo.dev/5930c07c-ca42-46f2-bec7-68cec6413b5f/--/settings/gmail?channel-name=main";
+        String url = JSON.readTree(mockMvc.perform(post("/api/v1/gmail/connect").header("Authorization", session)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"returnTo\":\"" + back + "\"}"))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString()).get("url").asString();
+        String state = URLDecoder.decode(url.replaceAll(".*[?&]state=([^&]+).*", "$1"), StandardCharsets.UTF_8);
+
+        String location = mockMvc.perform(get("/api/v1/gmail/callback").param("code", "codigo-de-google").param("state", state))
+                .andExpect(status().isFound())
+                .andReturn().getResponse().getHeader("Location");
+        assertThat(location).startsWith(back + "&gmail=confirmar&ticket=");
+        String ticket = URLDecoder.decode(location.replaceAll(".*[?&]ticket=([^&]+).*", "$1"), StandardCharsets.UTF_8);
+        confirm(session, ticket).andExpect(status().isOk()).andExpect(jsonPath("$.connected").value(true));
+
+        // Si cancela en Google, tambien vuelve a la app.
+        assertThat(mockMvc.perform(get("/api/v1/gmail/callback").param("error", "access_denied").param("state", state))
+                .andReturn().getResponse().getHeader("Location")).isEqualTo(back + "&gmail=cancelado");
+    }
+
+    @Test
+    @DisplayName("Una vuelta que no abre esta app se rechaza: el ticket no puede irse a otro lado")
+    void rejectsForeignReturnTargets() throws Exception {
+        for (String foreign : List.of("https://evil.example/robar", "exp://192.168.1.66:8081/--/settings/gmail",
+                "exp://u.expo.dev/5930c07c-ca42-46f2-bec7-68cec6413b5f-otro/--/x", "javascript:alert(1)")) {
+            mockMvc.perform(post("/api/v1/gmail/connect").header("Authorization", session)
+                            .contentType(MediaType.APPLICATION_JSON).content("{\"returnTo\":\"" + foreign + "\"}"))
+                    .andExpect(status().isBadRequest());
+        }
+        mockMvc.perform(post("/api/v1/gmail/connect").header("Authorization", session)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"returnTo\":\"cashoutmobilefront://settings/gmail\"}"))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    @DisplayName("Un ticket inventado no conecta nada")
+    void rejectsAnInventedTicket() throws Exception {
+        confirm(session, "ticket-que-nadie-emitio").andExpect(status().isBadRequest());
+
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM gmail_connections", Integer.class)).isZero();
+    }
+
     private static final String BCP = "BCP Notificaciones <notificaciones@notificacionesbcp.com.pe>";
 
     private void bcpPurchase(String id, String amount) {
@@ -200,14 +261,33 @@ class GmailApiTest {
                 .andExpect(status().isOk());
     }
 
-    private void connect() throws Exception {
-        String url = JSON.readTree(mockMvc.perform(post("/api/v1/gmail/connect").header("Authorization", session))
+    /**
+     * Pide el permiso y vuelve de Google: devuelve el ticket con el que la web
+     * confirma la conexion. La vuelta de Google todavia no guarda nada.
+     */
+    private String ticketFor(String who) throws Exception {
+        String url = JSON.readTree(mockMvc.perform(post("/api/v1/gmail/connect").header("Authorization", who))
                 .andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString()).get("url").asString();
         assertThat(url).startsWith("https://accounts.google.com/").contains("gmail.readonly").contains("access_type=offline");
         String state = URLDecoder.decode(url.replaceAll(".*[?&]state=([^&]+).*", "$1"), StandardCharsets.UTF_8);
-        mockMvc.perform(get("/api/v1/gmail/callback").param("code", "codigo-de-google").param("state", state))
+        String location = mockMvc.perform(get("/api/v1/gmail/callback").param("code", "codigo-de-google").param("state", state))
                 .andExpect(status().isFound())
-                .andExpect(header().string("Location", "http://localhost:5173/perfil?gmail=conectado"));
+                .andReturn().getResponse().getHeader("Location");
+        assertThat(location).startsWith("http://localhost:5173/perfil?gmail=confirmar&ticket=");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM gmail_connections", Integer.class)).isZero();
+        return URLDecoder.decode(location.replaceAll(".*[?&]ticket=([^&]+).*", "$1"), StandardCharsets.UTF_8);
+    }
+
+    private void connect() throws Exception {
+        confirm(session, ticketFor(session))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.connected").value(true));
+    }
+
+    private org.springframework.test.web.servlet.ResultActions confirm(String who, String ticket) throws Exception {
+        return mockMvc.perform(post("/api/v1/gmail/confirm").header("Authorization", who)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"ticket\":\"" + ticket + "\"}"));
     }
 }

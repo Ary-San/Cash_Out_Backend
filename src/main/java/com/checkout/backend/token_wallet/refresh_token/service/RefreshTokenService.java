@@ -1,5 +1,7 @@
 package com.checkout.backend.token_wallet.refresh_token.service;
 
+import com.checkout.backend.security.RevokedSessions;
+
 import com.checkout.backend.exceptions.UnauthenticatedException;
 import com.checkout.backend.security.JwtProperties;
 import com.checkout.backend.security.OpaqueTokens;
@@ -36,14 +38,32 @@ public class RefreshTokenService {
     private final RefreshTokenRepository refreshTokenRepository;
     private final RefreshTokenFamilyRevoker familyRevoker;
     private final JwtProperties properties;
+    private final SessionClient client;
+    private final RevokedSessions revokedSessions;
     private final SecureRandom random = new SecureRandom();
+
+    /** Hasta cuando un dispositivo y lugar ya vistos no se avisan como nuevos. */
+    static final java.time.Duration KNOWN_FOR = java.time.Duration.ofDays(90);
 
     public RefreshTokenService(RefreshTokenRepository refreshTokenRepository,
                                RefreshTokenFamilyRevoker familyRevoker,
-                               JwtProperties properties) {
+                               JwtProperties properties,
+                               SessionClient client,
+                               RevokedSessions revokedSessions) {
         this.refreshTokenRepository = refreshTokenRepository;
         this.familyRevoker = familyRevoker;
         this.properties = properties;
+        this.client = client;
+        this.revokedSessions = revokedSessions;
+    }
+
+    /**
+     * Un token emitido y la sesion a la que pertenece.
+     *
+     * @param unfamiliar sesion nueva desde un dispositivo o lugar que el usuario no
+     *                   uso en los ultimos 90 dias (y no es su primera sesion): se avisa por correo
+     */
+    public record Issued(String token, String sessionId, boolean unfamiliar, String device, String location) {
     }
 
     /**
@@ -54,15 +74,46 @@ public class RefreshTokenService {
      */
     @Transactional
     public String issue(User user) {
+        return issueFor(user, null).token();
+    }
+
+    /**
+     * Emite un token: de una sesion nueva (un inicio de sesion) o de la misma sesion
+     * que se esta renovando, que conserva su id, su dispositivo y su inicio.
+     *
+     * @param continuing el token que se acaba de rotar, o null si es un inicio de sesion
+     */
+    @Transactional
+    public Issued issueFor(User user, RefreshToken continuing) {
         String token = OpaqueTokens.generate(random, TOKEN_BYTES);
+        SessionClient.Info info = client.current();
+        LocalDateTime now = LocalDateTime.now();
+
+        boolean fresh = continuing == null || continuing.getSessionId() == null;
+        String sessionId = fresh ? java.util.UUID.randomUUID().toString() : continuing.getSessionId();
+        String device = info.device() != null ? info.device() : continuing == null ? null : continuing.getDevice();
+        String location = info.location() != null ? info.location() : continuing == null ? null : continuing.getLocation();
+        LocalDateTime startedAt = fresh ? now
+                : continuing.getSessionStartedAt() != null ? continuing.getSessionStartedAt() : continuing.getCreatedAt();
+
+        // Se mira antes de guardar: la fila nueva no cuenta como "ya visto".
+        boolean unfamiliar = continuing == null && device != null && location != null
+                && refreshTokenRepository.existsByUserId(user.getId())
+                && !refreshTokenRepository.seenFrom(user.getId(), device, location, now.minus(KNOWN_FOR));
 
         refreshTokenRepository.save(RefreshToken.builder()
                 .user(user)
                 .tokenHash(OpaqueTokens.hash(token))
-                .expiresAt(LocalDateTime.now().plus(properties.expirationRefresh()))
+                .expiresAt(now.plus(properties.expirationRefresh()))
+                .sessionId(sessionId)
+                .device(device)
+                .ipAddress(info.ip() != null ? info.ip() : continuing == null ? null : continuing.getIpAddress())
+                .location(location)
+                .sessionStartedAt(startedAt)
+                .lastUsedAt(now)
                 .build());
 
-        return token;
+        return new Issued(token, sessionId, unfamiliar, device, location);
     }
 
     /**
@@ -91,6 +142,12 @@ public class RefreshTokenService {
      */
     @Transactional
     public User rotate(String presentedToken) {
+        return rotateSession(presentedToken).getUser();
+    }
+
+    /** Lo mismo, pero devuelve el token rotado: su sesion sigue en el que se emita despues. */
+    @Transactional
+    public RefreshToken rotateSession(String presentedToken) {
         RefreshToken stored = refreshTokenRepository.findByTokenHash(OpaqueTokens.hash(presentedToken))
                 .orElseThrow(() -> new UnauthenticatedException("El token de refresco no es valido."));
 
@@ -117,7 +174,7 @@ public class RefreshTokenService {
 
         // La base ya lo tiene revocado; esto alinea la entidad cargada.
         stored.setRevokedAt(now);
-        return owner;
+        return stored;
     }
 
     /**
@@ -131,13 +188,56 @@ public class RefreshTokenService {
     public void revoke(String presentedToken) {
         refreshTokenRepository.findByTokenHash(OpaqueTokens.hash(presentedToken))
                 .filter(token -> token.getRevokedAt() == null)
-                .ifPresent(token -> token.setRevokedAt(LocalDateTime.now()));
+                .ifPresent(token -> {
+                    token.setRevokedAt(LocalDateTime.now());
+                    revokedSessions.add(java.util.List.of(token.getSessionId() == null ? "" : token.getSessionId()));
+                });
     }
 
     /** Revoca todo lo del usuario: cerrar sesion en todos los dispositivos. */
     @Transactional
     public int revokeAll(User user) {
+        // Que los tokens de acceso de esas sesiones tambien dejen de servir ya.
+        revokedSessions.add(activeSessions(user).stream().map(RefreshToken::getSessionId).toList());
         return refreshTokenRepository.revokeAllByUserId(user.getId(), LocalDateTime.now());
+    }
+
+    /** Las sesiones vivas del usuario, de la usada mas recientemente a la mas vieja. */
+    @Transactional(readOnly = true)
+    public java.util.List<RefreshToken> activeSessions(User user) {
+        return refreshTokenRepository.findActive(user.getId(), LocalDateTime.now());
+    }
+
+    /**
+     * Cierra una sesion: su refresh token deja de renovar y su token de acceso deja de
+     * entrar en el acto. Los ids "t123" son tokens de antes de V19, sin sesion.
+     *
+     * @return false si no habia una sesion viva con ese id del usuario
+     */
+    @Transactional
+    public boolean revokeSession(User user, String sessionId) {
+        LocalDateTime now = LocalDateTime.now();
+        if (sessionId.startsWith("t") && sessionId.substring(1).chars().allMatch(Character::isDigit) && sessionId.length() > 1) {
+            return refreshTokenRepository.revokeLegacy(user.getId(), Long.parseLong(sessionId.substring(1)), now) > 0;
+        }
+        int revoked = refreshTokenRepository.revokeSession(user.getId(), sessionId, now);
+        if (revoked > 0) {
+            revokedSessions.add(java.util.List.of(sessionId));
+        }
+        return revoked > 0;
+    }
+
+    /** Cierra todas las sesiones menos la indicada (la de quien pide). */
+    @Transactional
+    public int revokeOthers(User user, String keepSessionId) {
+        int closed = 0;
+        for (RefreshToken token : activeSessions(user)) {
+            if (keepSessionId != null && keepSessionId.equals(token.getSessionId())) {
+                continue;
+            }
+            closed += revokeSession(user, token.getSessionId() == null ? "t" + token.getId() : token.getSessionId()) ? 1 : 0;
+        }
+        return closed;
     }
 
 }

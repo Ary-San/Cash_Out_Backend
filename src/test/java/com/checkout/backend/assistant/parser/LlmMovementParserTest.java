@@ -31,7 +31,7 @@ class LlmMovementParserTest {
     private static final LocalDate TODAY = LocalDate.of(2026, 11, 24);
 
     private final Claude off = new Claude("", "claude-haiku-5-5", "claude-sonnet-5-5", 20);
-    private final LlmMovementParser parser = new LlmMovementParser(off, new AiQuota(CLOCK, 200, 30), CLOCK);
+    private final LlmMovementParser parser = new LlmMovementParser(off, new AiQuota(CLOCK, 200, 30, 3000, 300), CLOCK);
 
     @Test
     @DisplayName("Sin ANTHROPIC_API_KEY no llama a nada: el parser de reglas se encarga")
@@ -103,12 +103,48 @@ class LlmMovementParserTest {
     @Test
     @DisplayName("El cupo diario corta en el tope y vuelve a empezar al otro dia")
     void dailyQuota() {
-        AiQuota quota = new AiQuota(CLOCK, 2, 1);
+        AiQuota quota = new AiQuota(CLOCK, 2, 1, 3000, 300);
         assertThat(quota.tryUse(7, AiQuota.Use.PARSER)).isTrue();
         assertThat(quota.tryUse(7, AiQuota.Use.PARSER)).isTrue();
         assertThat(quota.tryUse(7, AiQuota.Use.PARSER)).isFalse();
         assertThat(quota.tryUse(8, AiQuota.Use.PARSER)).isTrue();
         assertThat(quota.remaining(7, AiQuota.Use.ASSISTANT)).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("El tope del dia para todos corta aunque cada cuenta tenga cupo: registrarse de nuevo no lo esquiva")
+    void globalQuota() {
+        AiQuota quota = new AiQuota(CLOCK, 50, 50, 3, 3);
+
+        assertThat(quota.tryUse(1, AiQuota.Use.PARSER)).isTrue();
+        assertThat(quota.tryUse(2, AiQuota.Use.PARSER)).isTrue();
+        assertThat(quota.tryUse(3, AiQuota.Use.PARSER)).isTrue();
+        assertThat(quota.tryUse(4, AiQuota.Use.PARSER)).isFalse();
+
+        // El tope de cada funcion es el suyo, y lo que queda no promete mas que el total.
+        assertThat(quota.remaining(4, AiQuota.Use.PARSER)).isZero();
+        assertThat(quota.tryUse(4, AiQuota.Use.ASSISTANT)).isTrue();
+        assertThat(quota.remaining(4, AiQuota.Use.ASSISTANT)).isEqualTo(2);
+    }
+
+    @Test
+    @DisplayName("Una cuenta sin cupo que insiste en bucle no gasta el cupo del dia de los demas")
+    void oneAccountCannotDrainTheDay() {
+        AiQuota quota = new AiQuota(CLOCK, 2, 2, 10, 10);
+        for (int attempt = 0; attempt < 100; attempt++) {
+            quota.tryUse(1, AiQuota.Use.ASSISTANT);
+        }
+
+        // Solo contaron sus 2 usos de verdad: al resto le quedan 8.
+        assertThat(quota.remaining(2, AiQuota.Use.ASSISTANT)).isEqualTo(2);
+        for (int user = 2; user <= 5; user++) {
+            assertThat(quota.tryUse(user, AiQuota.Use.ASSISTANT)).isTrue();
+            assertThat(quota.tryUse(user, AiQuota.Use.ASSISTANT)).isTrue();
+        }
+        assertThat(quota.tryUse(6, AiQuota.Use.ASSISTANT)).isFalse();
+        // Con el total agotado, a nadie se le promete mas; el otro uso tiene su propio total.
+        assertThat(quota.remaining(6, AiQuota.Use.ASSISTANT)).isZero();
+        assertThat(quota.tryUse(6, AiQuota.Use.PARSER)).isTrue();
     }
 
 }

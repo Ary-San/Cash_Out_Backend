@@ -60,6 +60,8 @@ public class SecurityConfig {
             // caducada, y dejaria el refresh token vivo hasta su expiracion.
             "/api/v1/auth/logout",
             "/api/v1/auth/verify-email",
+            // El segundo paso del login: todavia no hay sesion, la credencial es el desafio.
+            "/api/v1/auth/2fa/verify",
             "/api/v1/auth/resend-verification",
             "/",
             "/api/v1/health",

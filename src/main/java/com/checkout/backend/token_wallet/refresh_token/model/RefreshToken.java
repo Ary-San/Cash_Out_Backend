@@ -13,7 +13,8 @@ import java.time.LocalDateTime;
 @Table(
         name = "refresh_tokens",
         uniqueConstraints = @UniqueConstraint(name = "uk_refresh_tokens_hash", columnNames = "token_hash"),
-        indexes = @Index(name = "idx_refresh_tokens_user", columnList = "user_id")
+        indexes = {@Index(name = "idx_refresh_tokens_user", columnList = "user_id"),
+                @Index(name = "idx_refresh_tokens_session", columnList = "session_id")}
 )
 @Getter
 @Setter
@@ -48,6 +49,34 @@ public class RefreshToken {
     @CreationTimestamp
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;
+
+    /**
+     * La sesion a la que pertenece: un inicio de sesion. Se conserva al rotar el
+     * token, asi una sesion es una sola fila viva aunque se renueve cada pocos minutos.
+     * Null en los tokens de antes de V19.
+     */
+    @Column(name = "session_id", length = 36)
+    private String sessionId;
+
+    /** "Chrome en Windows", "App Cash-Out en Android (Pixel 7)": para reconocerla. */
+    @Column(name = "device", length = 120)
+    private String device;
+
+    /** La IP de la ultima renovacion; se muestra tapada a medias. */
+    @Column(name = "ip_address", length = 64)
+    private String ipAddress;
+
+    /** Lugar aproximado por la IP ("Miraflores, Lima"), o null si no se supo. */
+    @Column(name = "location", length = 120)
+    private String location;
+
+    /** Cuando se inicio la sesion (el primer token de la cadena). */
+    @Column(name = "session_started_at")
+    private LocalDateTime sessionStartedAt;
+
+    /** La ultima vez que la sesion se renovo, que es la ultima vez que se uso. */
+    @Column(name = "last_used_at")
+    private LocalDateTime lastUsedAt;
 
     public boolean isActive() {
         return revokedAt == null && expiresAt.isAfter(LocalDateTime.now());

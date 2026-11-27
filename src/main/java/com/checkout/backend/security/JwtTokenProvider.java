@@ -44,6 +44,7 @@ public class JwtTokenProvider {
      * donde los nombres son cortos porque el token viaja en cada peticion.
      */
     private static final String USER_ID_CLAIM = "uid";
+    private static final String SESSION_CLAIM = "sid";
 
     private final SecretKey key;
     private final JwtProperties properties;
@@ -59,12 +60,24 @@ public class JwtTokenProvider {
      * Token de acceso para un usuario.
      */
     public String generateAccessToken(User user) {
+        return generateAccessToken(user, null);
+    }
+
+    /**
+     * Token de acceso de una sesion: lleva su id (sid) para que la lista de sesiones
+     * marque "este dispositivo" y para que cerrarla lo invalide en el acto.
+     */
+    public String generateAccessToken(User user, String sessionId) {
         Instant now = Instant.now();
         Instant expiry = now.plus(properties.expirationAccess());
 
-        return Jwts.builder()
+        var builder = Jwts.builder()
                 .subject(user.getEmail())
-                .claim(USER_ID_CLAIM, user.getId())
+                .claim(USER_ID_CLAIM, user.getId());
+        if (sessionId != null) {
+            builder = builder.claim(SESSION_CLAIM, sessionId);
+        }
+        return builder
                 .claim(ROLES_CLAIM, user.getRoles().stream().map(Enum::name).toList())
                 .issuedAt(Date.from(now))
                 .expiration(Date.from(expiry))
@@ -116,6 +129,12 @@ public class JwtTokenProvider {
      * antes de que este claim existiera. Quien llama decide que hacer; aqui no
      * se rompe la peticion por eso.
      */
+    /** El id de la sesion del token, o null si es de antes de que existiera. */
+    public String extractSessionId(Claims claims) {
+        Object value = claims.get(SESSION_CLAIM);
+        return value == null ? null : value.toString();
+    }
+
     public Long extractUserId(Claims claims) {
         Object raw = claims.get(USER_ID_CLAIM);
         return raw instanceof Number number ? number.longValue() : null;

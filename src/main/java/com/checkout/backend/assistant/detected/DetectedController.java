@@ -1,5 +1,7 @@
 package com.checkout.backend.assistant.detected;
 
+import com.checkout.backend.user.model.User;
+
 import com.checkout.backend.assistant.detected.DetectedDtos.DetectedResponse;
 import com.checkout.backend.assistant.detected.DetectedDtos.IngestRequest;
 import com.checkout.backend.assistant.detected.DetectedDtos.IngestResponse;
@@ -29,8 +31,11 @@ public class DetectedController {
     private final IngestService ingest;
     private final DetectedService service;
     private final CurrentUserProvider currentUser;
+    private final com.checkout.backend.user.service.ReauthenticationService reauthentication;
 
-    public DetectedController(IngestService ingest, DetectedService service, CurrentUserProvider currentUser) {
+    public DetectedController(IngestService ingest, DetectedService service, CurrentUserProvider currentUser,
+                              com.checkout.backend.user.service.ReauthenticationService reauthentication) {
+        this.reauthentication = reauthentication;
         this.ingest = ingest;
         this.service = service;
         this.currentUser = currentUser;
@@ -65,9 +70,20 @@ public class DetectedController {
         return ResponseEntity.ok(service.tokenStatus(currentUser.requireCurrentUser()));
     }
 
+    /**
+     * Con verificacion en dos pasos pide tambien su codigo: el token del atajo
+     * sigue anotando movimientos aunque se cambie la contrasena, asi que no se
+     * puede crear con una sesion prestada.
+     */
     @PostMapping("/ingest-token")
-    public ResponseEntity<NewTokenResponse> newToken() {
-        return ResponseEntity.status(HttpStatus.CREATED).body(service.newToken(currentUser.requireCurrentUser()));
+    public ResponseEntity<NewTokenResponse> newToken(@RequestBody(required = false) SecondFactor body) {
+        User user = currentUser.requireCurrentUser();
+        reauthentication.requireSecondFactor(user, "crear el token del atajo", body == null ? null : body.twoFactorCode());
+        return ResponseEntity.status(HttpStatus.CREATED).body(service.newToken(user));
+    }
+
+    /** El codigo de la app autenticadora, si la cuenta tiene verificacion en dos pasos. */
+    public record SecondFactor(String twoFactorCode) {
     }
 
     @DeleteMapping("/ingest-token")

@@ -13,6 +13,7 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.ResultActions;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -28,6 +29,7 @@ class AccountDeletionApiTest {
 
     private static final JsonMapper JSON = JsonMapper.builder().build();
     private static final String TODAY = LocalDate.now(ZoneId.of("America/Lima")).toString();
+    private static final String PASSWORD = "Secreto123!";
 
     @Autowired private MockMvc mockMvc;
     @Autowired private JdbcTemplate jdbc;
@@ -47,7 +49,7 @@ class AccountDeletionApiTest {
         fillAccount(anaToken);
         fillAccount("Bearer " + beto.get("accessToken").asString());
 
-        mockMvc.perform(delete("/api/v1/users/me").header("Authorization", anaToken)).andExpect(status().isNoContent());
+        deleteMe(anaToken, PASSWORD).andExpect(status().isNoContent());
 
         for (String column : List.of("user_id", "host_id")) {
             for (String table : tablesWith(column)) {
@@ -66,8 +68,7 @@ class AccountDeletionApiTest {
         JsonNode ana = register("ana@utec.edu.pe");
         fillAccount("Bearer " + ana.get("accessToken").asString());
 
-        mockMvc.perform(delete("/api/v1/users/me").header("Authorization", "Bearer " + ana.get("accessToken").asString()))
-                .andExpect(status().isNoContent());
+        deleteMe("Bearer " + ana.get("accessToken").asString(), PASSWORD).andExpect(status().isNoContent());
         JsonNode again = register("ana@utec.edu.pe");
 
         assertThat(again.get("accessToken").asString()).isNotBlank();
@@ -75,9 +76,31 @@ class AccountDeletionApiTest {
         assertThat(jdbc.queryForObject("SELECT current_balance FROM savings", Double.class)).isZero();
     }
 
+    @Test
+    @DisplayName("Sin la contrasena correcta no se borra nada: un token de acceso no alcanza para destruir la cuenta")
+    void needsThePasswordToDelete() throws Exception {
+        JsonNode ana = register("ana@utec.edu.pe");
+        String anaToken = "Bearer " + ana.get("accessToken").asString();
+        fillAccount(anaToken);
+
+        mockMvc.perform(delete("/api/v1/users/me").header("Authorization", anaToken))
+                .andExpect(status().isBadRequest());
+        deleteMe(anaToken, "Otra123!").andExpect(status().isUnauthorized());
+
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM users WHERE email = ?", Integer.class, "ana@utec.edu.pe"))
+                .isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM expenses", Integer.class)).isEqualTo(1);
+    }
+
+    private ResultActions deleteMe(String token, String password) throws Exception {
+        return mockMvc.perform(delete("/api/v1/users/me").header("Authorization", token)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"password\":\"" + password + "\"}"));
+    }
+
     private JsonNode register(String email) throws Exception {
         return JSON.readTree(mockMvc.perform(post("/api/v1/auth/register").contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"name\":\"Persona\",\"email\":\"" + email + "\",\"password\":\"Secreto123!\"}"))
+                        .content("{\"name\":\"Persona\",\"email\":\"" + email + "\",\"password\":\"" + PASSWORD + "\"}"))
                 .andExpect(status().isCreated())
                 .andReturn().getResponse().getContentAsString());
     }

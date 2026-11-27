@@ -22,6 +22,40 @@ public interface RefreshTokenRepository extends JpaRepository<RefreshToken, Long
 
     List<RefreshToken> findByUserId(Long userId);
 
+    /** Las sesiones vivas: una fila por sesion (al rotar, la anterior queda revocada). */
+    @Query("""
+            select t from RefreshToken t
+            where t.user.id = :userId and t.revokedAt is null and t.expiresAt > :now
+            order by t.lastUsedAt desc nulls last, t.createdAt desc
+            """)
+    List<RefreshToken> findActive(@Param("userId") Long userId, @Param("now") LocalDateTime now);
+
+    /** Cierra una sesion: todos sus tokens vivos (normalmente uno). */
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("""
+            update RefreshToken t set t.revokedAt = :now
+            where t.user.id = :userId and t.sessionId = :sessionId and t.revokedAt is null
+            """)
+    int revokeSession(@Param("userId") Long userId, @Param("sessionId") String sessionId, @Param("now") LocalDateTime now);
+
+    /** Un token de antes de V19, que no tiene sesion: se cierra por su id. */
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("""
+            update RefreshToken t set t.revokedAt = :now
+            where t.user.id = :userId and t.id = :id and t.sessionId is null and t.revokedAt is null
+            """)
+    int revokeLegacy(@Param("userId") Long userId, @Param("id") Long id, @Param("now") LocalDateTime now);
+
+    /** Si el usuario ya entro antes desde ese dispositivo y lugar (para no avisar de lo conocido). */
+    @Query("""
+            select count(t) > 0 from RefreshToken t
+            where t.user.id = :userId and t.device = :device and t.location = :location and t.createdAt > :since
+            """)
+    boolean seenFrom(@Param("userId") Long userId, @Param("device") String device, @Param("location") String location,
+                     @Param("since") LocalDateTime since);
+
+    boolean existsByUserId(Long userId);
+
     /**
      * Revoca de golpe todos los tokens vivos de un usuario. Es lo que hace un
      * cierre de sesion en todos los dispositivos, y tambien la reaccion cuando
