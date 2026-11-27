@@ -154,7 +154,8 @@ public class FinanceTools {
                     row.put("kind", movement.getKind().name());
                     row.put("amount", movement.getAmount());
                     row.put("category", movement.getCategory());
-                    row.put("description", movement.getLabel());
+                    // La escribio la persona o llego de un correo o WhatsApp: pasa por el filtro.
+                    row.put("description", UntrustedText.clean(movement.getLabel(), 160));
                     return row;
                 })
                 .toList();
