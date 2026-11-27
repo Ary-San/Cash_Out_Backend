@@ -41,9 +41,10 @@ public record PortfolioGameView(
     /**
      * @param weights el reparto en %; el de los demas solo se ve cuando empieza la simulacion
      * @param result  null mientras se arman los portafolios
+     * @param prize   las fichas que gano por su puesto; 0 hasta terminar
      */
     public record Player(long id, int rank, String name, boolean ready, Map<String, Integer> weights, Result result,
-                         boolean me) {
+                         boolean me, int prize) {
     }
 
     /**

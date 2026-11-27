@@ -7,6 +7,7 @@ import com.checkout.backend.savings.income.model.Income;
 import com.checkout.backend.savings.income.repository.IncomeRepository;
 import com.checkout.backend.savings.income.repository.IncomeSpecifications;
 import com.checkout.backend.savings.service.SavingsService;
+import com.checkout.backend.token_wallet.service.TokenRewards;
 import com.checkout.backend.user.model.User;
 import com.checkout.backend.web.DateRange;
 import com.checkout.backend.web.PageResponse;
@@ -41,13 +42,16 @@ public class IncomeService {
 
     private final IncomeRepository incomeRepository;
     private final SavingsService savingsService;
+    private final TokenRewards rewards;
     private final ModelMapper mapper;
 
     public IncomeService(IncomeRepository incomeRepository,
                          SavingsService savingsService,
+                         TokenRewards rewards,
                          ModelMapper mapper) {
         this.incomeRepository = incomeRepository;
         this.savingsService = savingsService;
+        this.rewards = rewards;
         this.mapper = mapper;
     }
 
@@ -71,7 +75,10 @@ public class IncomeService {
 
         Income saved = incomeRepository.save(income);
         savingsService.credit(user, saved.getAmount());
-        return mapper.map(saved, IncomeResponse.class);
+        IncomeResponse response = mapper.map(saved, IncomeResponse.class);
+        // Id negado: gastos e ingresos comparten el motivo MOVEMENT y sus ids pueden coincidir.
+        response.setTokensEarned(rewards.movementRecorded(user, -saved.getId()));
+        return response;
     }
 
     /**

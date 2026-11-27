@@ -1,5 +1,7 @@
 package com.checkout.backend.portfoliogame.service;
 
+import com.checkout.backend.game.RoomPrizes;
+import java.util.HashMap;
 import com.checkout.backend.exceptions.ForbiddenException;
 import com.checkout.backend.exceptions.InvalidRequestException;
 import com.checkout.backend.exceptions.ResourceNotFoundException;
@@ -165,7 +167,8 @@ public class PortfolioGameEngine {
         }
     }
 
-    void next(Room room, long userId) {
+    /** @return el ranking de usuarios si esta etapa termino la partida (para pagar el podio); si no, vacio */
+    List<Long> next(Room room, long userId) {
         synchronized (room) {
             requireHost(room, userId);
             if (room.phase != Phase.RUNNING) {
@@ -176,6 +179,13 @@ public class PortfolioGameEngine {
                 room.phase = Phase.FINISHED;
             }
             touch(room);
+            if (room.phase != Phase.FINISHED) {
+                return List.of();
+            }
+            // Se paga el mismo orden que muestra la vista.
+            Map<Long, Long> userOf = new HashMap<>();
+            room.players.values().forEach(player -> userOf.put(player.id, player.userId));
+            return buildView(room, 0).ranking().stream().map(row -> userOf.get(row.id())).toList();
         }
     }
 
@@ -307,7 +317,8 @@ public class PortfolioGameEngine {
             boolean mine = player.userId == viewerId;
             PortfolioGameView.Player row = new PortfolioGameView.Player(player.id, i + 1, player.name, player.ready,
                     mine || simulating ? keyed(player.weights) : null,
-                    simulating ? result(results.get(player)) : null, mine);
+                    simulating ? result(results.get(player)) : null, mine,
+                    room.phase == Phase.FINISHED ? RoomPrizes.prizeFor(i + 1, players.size()) : 0);
             ranking.add(row);
             if (mine) {
                 me = row;

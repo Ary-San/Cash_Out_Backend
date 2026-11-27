@@ -10,6 +10,7 @@ import com.checkout.backend.investment_portfolio.service.PortfolioService;
 import com.checkout.backend.savings.service.SavingsService;
 import com.checkout.backend.security.JwtTokenProvider;
 import com.checkout.backend.token_wallet.refresh_token.service.RefreshTokenService;
+import com.checkout.backend.token_wallet.service.TokenRewards;
 import com.checkout.backend.token_wallet.service.TokenWalletService;
 import com.checkout.backend.user.dto.AuthResponse;
 import com.checkout.backend.user.dto.LoginRequest;
@@ -48,6 +49,7 @@ public class AuthService {
     private final JwtTokenProvider tokenProvider;
     private final RefreshTokenService refreshTokenService;
     private final TokenWalletService walletService;
+    private final TokenRewards rewards;
     private final SavingsService savingsService;
     private final PortfolioService portfolioService;
     private final ModelMapper mapper;
@@ -60,6 +62,7 @@ public class AuthService {
                        JwtTokenProvider tokenProvider,
                        RefreshTokenService refreshTokenService,
                        TokenWalletService walletService,
+                       TokenRewards rewards,
                        SavingsService savingsService,
                        PortfolioService portfolioService,
                        ModelMapper mapper,
@@ -71,6 +74,7 @@ public class AuthService {
         this.tokenProvider = tokenProvider;
         this.refreshTokenService = refreshTokenService;
         this.walletService = walletService;
+        this.rewards = rewards;
         this.savingsService = savingsService;
         this.portfolioService = portfolioService;
         this.mapper = mapper;
@@ -195,8 +199,10 @@ public class AuthService {
         return user;
     }
 
+    /** Lo que toda cuenta nueva necesita, con las fichas de bienvenida para estrenar el portafolio y los juegos. */
     private void createAccounts(User user) {
         walletService.getOrCreate(user);
+        rewards.welcome(user);
         savingsService.getOrCreate(user);
         portfolioService.getOrCreate(user);
     }

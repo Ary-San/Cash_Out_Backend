@@ -1,5 +1,8 @@
 package com.checkout.backend.assistant.service;
 
+import java.math.BigDecimal;
+import com.checkout.backend.savings.expense.dto.ExpenseResponse;
+import com.checkout.backend.savings.income.dto.IncomeResponse;
 import com.checkout.backend.assistant.classifier.Classification.Kind;
 import com.checkout.backend.assistant.classifier.ClassificationInput;
 import com.checkout.backend.assistant.classifier.UserRuleClassifier;
@@ -71,10 +74,13 @@ public class DraftConfirmationService {
         }
 
         long id;
+        BigDecimal tokensEarned;
         ScannedReceipt receipt = new ScannedReceipt();
         if (request.kind() == Kind.EXPENSE) {
-            id = expenses.create(user, new ExpenseRequest(request.category(), request.amount(), request.date(),
-                    description)).getId();
+            ExpenseResponse created = expenses.create(user, new ExpenseRequest(request.category(), request.amount(),
+                    request.date(), description));
+            id = created.getId();
+            tokensEarned = created.getTokensEarned();
             if ("USD".equals(request.originalCurrency()) && request.originalAmount() != null) {
                 // Pagado en dolares: amount ya viene en soles; se guarda lo pagado y el tipo oficial de ese dia.
                 Expense expense = expenseRepository.findById(id).orElseThrow();
@@ -86,7 +92,10 @@ public class DraftConfirmationService {
         } else {
             String source = description == null ? DEFAULT_INCOME_SOURCE
                     : description.length() > MAX_SOURCE ? description.substring(0, MAX_SOURCE) : description;
-            id = incomes.create(user, new IncomeRequest(request.amount(), source, request.date(), description)).getId();
+            IncomeResponse created = incomes.create(user, new IncomeRequest(request.amount(), source, request.date(),
+                    description));
+            id = created.getId();
+            tokensEarned = created.getTokensEarned();
             receipt.setIncome(incomeRepository.getReferenceById(id));
         }
 
@@ -104,7 +113,7 @@ public class DraftConfirmationService {
         boolean learned = Boolean.TRUE.equals(request.learn()) && rules.learn(
                 new ClassificationInput(user.getId(), description, null, null, request.ruc()),
                 request.kind(), request.category());
-        return new ConfirmDraftResponse(request.kind().name(), id, learned);
+        return new ConfirmDraftResponse(request.kind().name(), id, learned, tokensEarned);
     }
 
 }

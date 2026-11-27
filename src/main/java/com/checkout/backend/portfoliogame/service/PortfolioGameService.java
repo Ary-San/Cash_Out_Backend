@@ -1,5 +1,6 @@
 package com.checkout.backend.portfoliogame.service;
 
+import com.checkout.backend.game.RoomPrizes;
 import com.checkout.backend.game.GameRooms;
 import com.checkout.backend.market.MarketDataClient;
 import com.checkout.backend.market.MarketDataClient.ProviderBar;
@@ -51,7 +52,11 @@ public class PortfolioGameService {
     private final SecureRandom random = new SecureRandom();
     private final Map<String, NavigableMap<LocalDate, Double>> closesBySymbol = new ConcurrentHashMap<>();
 
-    public PortfolioGameService(PortfolioGameEngine engine, MarketDataClient market, AlpacaProperties alpaca) {
+    private final RoomPrizes prizes;
+
+    public PortfolioGameService(PortfolioGameEngine engine, MarketDataClient market, AlpacaProperties alpaca,
+                                RoomPrizes prizes) {
+        this.prizes = prizes;
         this.engine = engine;
         this.market = market;
         this.alpaca = alpaca;
@@ -103,7 +108,8 @@ public class PortfolioGameService {
 
     public PortfolioGameView next(User user, String code) {
         Room room = engine.require(code);
-        engine.next(room, user.getId());
+        // El pago va fuera del candado de la sala: escribir en la base no frena a los que miran.
+        prizes.pay(engine.next(room, user.getId()));
         return engine.view(room, user.getId());
     }
 

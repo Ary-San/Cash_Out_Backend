@@ -1,5 +1,6 @@
 package com.checkout.backend.updown.service;
 
+import com.checkout.backend.game.RoomPrizes;
 import com.checkout.backend.exceptions.InvalidRequestException;
 import com.checkout.backend.game.GameRooms;
 import com.checkout.backend.market.MarketDataUnavailableException;
@@ -52,16 +53,18 @@ public class UpDownService {
     private final UpDownCaseRepository cases;
     private final AlpacaProperties alpaca;
     private final TransactionTemplate transaction;
+    private final RoomPrizes prizes;
     private final Clock clock;
     private final SecureRandom random = new SecureRandom();
 
     public UpDownService(UpDownEngine engine, UpDownPrices prices, UpDownCaseRepository cases, AlpacaProperties alpaca,
-                         TransactionTemplate transaction, Clock clock) {
+                         TransactionTemplate transaction, RoomPrizes prizes, Clock clock) {
         this.engine = engine;
         this.prices = prices;
         this.cases = cases;
         this.alpaca = alpaca;
         this.transaction = transaction;
+        this.prizes = prizes;
         this.clock = clock;
     }
 
@@ -136,7 +139,8 @@ public class UpDownService {
 
     public UpDownView next(User user, String code) {
         UpDownEngine.Room room = engine.require(code);
-        engine.next(room, user.getId());
+        // El pago va fuera del candado de la sala: escribir en la base no frena a los que miran.
+        prizes.pay(engine.next(room, user.getId()));
         return engine.view(room, user.getId());
     }
 

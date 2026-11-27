@@ -8,6 +8,7 @@ import com.checkout.backend.savings.expense.model.ExpenseCategory;
 import com.checkout.backend.savings.expense.repository.ExpenseRepository;
 import com.checkout.backend.savings.expense.repository.ExpenseSpecifications;
 import com.checkout.backend.savings.service.SavingsService;
+import com.checkout.backend.token_wallet.service.TokenRewards;
 import com.checkout.backend.user.model.User;
 import com.checkout.backend.web.DateRange;
 import com.checkout.backend.web.PageResponse;
@@ -38,13 +39,16 @@ public class ExpenseService {
 
     private final ExpenseRepository expenseRepository;
     private final SavingsService savingsService;
+    private final TokenRewards rewards;
     private final ModelMapper mapper;
 
     public ExpenseService(ExpenseRepository expenseRepository,
                           SavingsService savingsService,
+                          TokenRewards rewards,
                           ModelMapper mapper) {
         this.expenseRepository = expenseRepository;
         this.savingsService = savingsService;
+        this.rewards = rewards;
         this.mapper = mapper;
     }
 
@@ -54,6 +58,9 @@ public class ExpenseService {
      * El descuento va primero: si no hay saldo, debit lanza 400 y el gasto no
      * llega a guardarse. Al reves quedaria registrado un gasto que el saldo no
      * puede sostener.
+     *
+     * Anotar el gasto paga fichas, venga de donde venga (a mano, una frase, una
+     * boleta o un correo del banco): todos pasan por aqui.
      */
     @Transactional
     public ExpenseResponse create(User user, ExpenseRequest request) {
@@ -67,7 +74,10 @@ public class ExpenseService {
                 .description(request.getDescription())
                 .build();
 
-        return mapper.map(expenseRepository.save(expense), ExpenseResponse.class);
+        Expense saved = expenseRepository.save(expense);
+        ExpenseResponse response = mapper.map(saved, ExpenseResponse.class);
+        response.setTokensEarned(rewards.movementRecorded(user, saved.getId()));
+        return response;
     }
 
     /**

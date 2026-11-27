@@ -36,4 +36,7 @@ public class ExpenseResponse {
 
     private BigDecimal exchangeRate;
 
+    /** Fichas que gano al anotarlo; solo viene al crear, en los listados es null. */
+    private BigDecimal tokensEarned;
+
 }

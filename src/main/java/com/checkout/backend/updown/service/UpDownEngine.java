@@ -1,5 +1,6 @@
 package com.checkout.backend.updown.service;
 
+import com.checkout.backend.game.RoomPrizes;
 import com.checkout.backend.exceptions.ForbiddenException;
 import com.checkout.backend.exceptions.InvalidRequestException;
 import com.checkout.backend.exceptions.ResourceNotFoundException;
@@ -26,8 +27,8 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
  * Las salas de "¿Sube o baja?", en memoria: rondas, votos, puntos y quien mira.
  *
  * Todo cambio de una sala pasa con el candado de esa sala, asi el reloj, un voto
- * y el anfitrion no se pisan. Los puntos son del juego: no se cobran ni se
- * pagan fichas, y por eso no hay nada que guardar en la base.
+ * y el anfitrion no se pisan. Los puntos son del juego y no se cobra entrada; al
+ * terminar, el podio gana fichas (RoomPrizes) si jugaron al menos dos.
  */
 @Component
 public class UpDownEngine {
@@ -177,7 +178,8 @@ public class UpDownEngine {
         }
     }
 
-    void next(Room room, long userId) {
+    /** @return el ranking de usuarios si esta ronda termino la partida (para pagar el podio); si no, vacio */
+    List<Long> next(Room room, long userId) {
         synchronized (room) {
             requireHost(room, userId);
             if (room.phase != Phase.REVEAL) {
@@ -186,9 +188,10 @@ public class UpDownEngine {
             if (room.round + 1 >= room.rounds.size()) {
                 room.phase = Phase.FINISHED;
                 touch(room);
-            } else {
-                beginRound(room, room.round + 1);
+                return standings(room).stream().map(player -> player.userId).toList();
             }
+            beginRound(room, room.round + 1);
+            return List.of();
         }
     }
 
@@ -277,9 +280,8 @@ public class UpDownEngine {
 
     private UpDownView buildView(Room room, long viewerId) {
         boolean revealed = room.phase == Phase.REVEAL || room.phase == Phase.FINISHED;
-        List<Player> standings = room.players.values().stream()
-                .sorted(Comparator.comparingInt((Player p) -> p.points).reversed())
-                .toList();
+        List<Player> standings = standings(room);
+        boolean finished = room.phase == Phase.FINISHED;
         List<UpDownView.Player> ranking = new ArrayList<>(standings.size());
         UpDownView.Player me = null;
         for (int i = 0; i < standings.size(); i++) {
@@ -288,7 +290,8 @@ public class UpDownEngine {
             boolean showVote = mine || revealed;
             UpDownView.Player row = new UpDownView.Player(player.id, i + 1, player.name, player.points, player.hits,
                     player.choice != null, showVote && player.choice != null ? player.choice.name() : null,
-                    showVote ? player.bet : 0, revealed ? player.delta : 0, mine);
+                    showVote ? player.bet : 0, revealed ? player.delta : 0, mine,
+                    finished ? RoomPrizes.prizeFor(i + 1, standings.size()) : 0);
             ranking.add(row);
             if (mine) {
                 me = row;
@@ -304,6 +307,13 @@ public class UpDownEngine {
         return new UpDownView(room.code, room.phase.name(), room.hostId == viewerId, me != null, MAX_PLAYERS,
                 START_POINTS, MIN_BET, room.round + 1, room.rounds.size(), room.secondsLeft, VOTING_SECONDS,
                 question, tally(room), ranking, me, history);
+    }
+
+    /** Del que mas puntos tiene al que menos; los empates, por orden de llegada. */
+    private static List<Player> standings(Room room) {
+        return room.players.values().stream()
+                .sorted(Comparator.comparingInt((Player p) -> p.points).reversed())
+                .toList();
     }
 
     private static UpDownView.Question question(Round round, boolean revealed) {

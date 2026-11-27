@@ -100,11 +100,12 @@ class RemainingModulesApiTest {
     // ------------------------------------------------------------------
 
     @Test
-    @DisplayName("El monedero arranca en cero y no expone ninguna forma de acreditarse fichas")
+    @DisplayName("El monedero arranca con la bienvenida y no expone ninguna forma de acreditarse fichas")
     void theWalletIsReadOnly() throws Exception {
         mockMvc.perform(auth(get("/api/v1/token-wallet")))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.tokenBalance").value(0));
+                // Solo las 100 fichas de bienvenida.
+                .andExpect(jsonPath("$.tokenBalance").value(100));
 
         // 405 y no 404: la ruta existe, lo que no existe es el verbo. Si alguna
         // vez alguien agrega un POST aqui, este test lo detiene.
@@ -185,7 +186,7 @@ class RemainingModulesApiTest {
                 .andExpect(jsonPath("$.tokensEarned").value(40.00));
 
         mockMvc.perform(auth(get("/api/v1/token-wallet")))
-                .andExpect(jsonPath("$.tokenBalance").value(40.00));
+                .andExpect(jsonPath("$.tokenBalance").value(140.00));
     }
 
     @Test
@@ -221,11 +222,13 @@ class RemainingModulesApiTest {
         // El listado esta paginado, asi que las filas van en $.content.
         mockMvc.perform(auth(get("/api/v1/token-wallet/transactions")))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.content", hasSize(1)))
-                .andExpect(jsonPath("$.totalElements").value(1))
+                .andExpect(jsonPath("$.content", hasSize(2)))
+                .andExpect(jsonPath("$.totalElements").value(2))
                 .andExpect(jsonPath("$.content[0].reason").value("MINIGAME"))
                 .andExpect(jsonPath("$.content[0].amount").value(40.00))
-                .andExpect(jsonPath("$.content[0].balanceAfter").value(40.00));
+                .andExpect(jsonPath("$.content[0].balanceAfter").value(140.00))
+                .andExpect(jsonPath("$.content[1].reason").value("WELCOME"))
+                .andExpect(jsonPath("$.content[1].amount").value(100.00));
     }
 
     // ------------------------------------------------------------------
@@ -276,7 +279,7 @@ class RemainingModulesApiTest {
                 .andExpect(jsonPath("$.unrealizedPnl").value(0));
 
         mockMvc.perform(auth(get("/api/v1/token-wallet")))
-                .andExpect(jsonPath("$.tokenBalance").value(500.00));
+                .andExpect(jsonPath("$.tokenBalance").value(600.00));
     }
 
     @Test
@@ -323,7 +326,7 @@ class RemainingModulesApiTest {
 
         // Y se cobro una sola vez.
         mockMvc.perform(auth(get("/api/v1/token-wallet")))
-                .andExpect(jsonPath("$.tokenBalance").value(700.00));
+                .andExpect(jsonPath("$.tokenBalance").value(800.00));
     }
 
     @Test
@@ -356,9 +359,9 @@ class RemainingModulesApiTest {
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.status").value("REJECTED"));
 
-        // Y no se acreditaron fichas por una venta que no ocurrio.
+        // Y no se acreditaron fichas por una venta que no ocurrio: sigue solo la bienvenida.
         mockMvc.perform(auth(get("/api/v1/token-wallet")))
-                .andExpect(jsonPath("$.tokenBalance").value(0));
+                .andExpect(jsonPath("$.tokenBalance").value(100));
     }
 
     @Test
@@ -378,7 +381,7 @@ class RemainingModulesApiTest {
 
         // 1000 - 500 de la compra + 600 de la venta a 120.
         mockMvc.perform(auth(get("/api/v1/token-wallet")))
-                .andExpect(jsonPath("$.tokenBalance").value(1100.00));
+                .andExpect(jsonPath("$.tokenBalance").value(1200.00));
     }
 
     @Test

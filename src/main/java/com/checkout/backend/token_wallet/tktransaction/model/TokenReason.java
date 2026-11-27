@@ -7,5 +7,9 @@ public enum TokenReason {
     ADJUSTMENT,
     RACE_ENTRY,
     RACE_PRIZE,
-    RACE_REFUND
+    RACE_REFUND,
+    WELCOME,
+    MOVEMENT,
+    DAILY_BONUS,
+    ROOM_PRIZE
 }

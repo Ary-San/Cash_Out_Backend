@@ -2,6 +2,7 @@ package com.checkout.backend.token_wallet.tktransaction.repository;
 
 import com.checkout.backend.token_wallet.tktransaction.model.TokenReason;
 import com.checkout.backend.token_wallet.tktransaction.model.TokenTransaction;
+import java.time.LocalDateTime;
 import java.util.Optional;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -22,4 +23,7 @@ public interface TokenTransactionRepository extends JpaRepository<TokenTransacti
      * si esa operacion ya se asento.
      */
     Optional<TokenTransaction> findByReasonAndReferenceId(TokenReason reason, Long referenceId);
+
+    /** Cuantos movimientos de un motivo tuvo un monedero desde un momento: sostiene los topes diarios. */
+    long countByTokenWalletIdAndReasonAndCreatedAtGreaterThanEqual(Long walletId, TokenReason reason, LocalDateTime from);
 }

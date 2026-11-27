@@ -54,9 +54,10 @@ public record UpDownView(
      * @param id     el del jugador en la sala: dos jugadores pueden llamarse igual
      * @param choice lo que voto en la ronda; solo se ve el propio hasta revelar
      * @param delta  lo que gano o perdio en la ultima ronda revelada
+     * @param prize  las fichas que gano por su puesto; 0 hasta terminar
      */
     public record Player(long id, int rank, String name, int points, int hits, boolean voted, String choice, int bet,
-                         int delta, boolean me) {
+                         int delta, boolean me, int prize) {
     }
 
 }

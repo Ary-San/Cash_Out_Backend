@@ -81,6 +81,8 @@ class DomainEventsTest {
     @DisplayName("Cumplir una meta acredita la recompensa y avisa por correo")
     void completingAGoalRewardsAndNotifies() {
         income("5000.00");
+        // Anotar el ingreso ya pago fichas: se mide la recompensa desde ahi.
+        BigDecimal before = walletService.getSummary(ana).getTokenBalance();
         Long goalId = goal("Viaje a Cusco", "5000.00");
 
         // Los dos primeros aportes no completan la meta: no hay recompensa ni aviso.
@@ -89,7 +91,7 @@ class DomainEventsTest {
 
         assertThat(goalService.get(ana, goalId).getStatus()).isEqualTo(GoalStatus.IN_PROGRESS);
         verify(emailService, never()).send(any());
-        assertThat(walletService.getSummary(ana).getTokenBalance()).isEqualByComparingTo("0.00");
+        assertThat(walletService.getSummary(ana).getTokenBalance()).isEqualByComparingTo(before);
 
         // El tercero la cierra exactamente en 5000.
         contribute(goalId, "2000.00");
@@ -97,7 +99,7 @@ class DomainEventsTest {
         assertThat(goalService.get(ana, goalId).getStatus()).isEqualTo(GoalStatus.COMPLETED);
 
         // Recompensa: 1% de 5000 = 50.00, por debajo del tope de 100.
-        assertThat(walletService.getSummary(ana).getTokenBalance()).isEqualByComparingTo("50.00");
+        assertThat(walletService.getSummary(ana).getTokenBalance()).isEqualByComparingTo(before.add(new BigDecimal("50.00")));
 
         // Y el aviso salio, con el destinatario resuelto en el servidor.
         ArgumentCaptor<EmailDetails> sent = ArgumentCaptor.forClass(EmailDetails.class);
@@ -112,11 +114,12 @@ class DomainEventsTest {
     @DisplayName("La recompensa por una meta no se paga dos veces")
     void theRewardIsNotPaidTwice() {
         income("200.00");
+        BigDecimal before = walletService.getSummary(ana).getTokenBalance();
         Long goalId = goal("Audifonos", "200.00");
         contribute(goalId, "200.00");
 
         BigDecimal afterCompletion = walletService.getSummary(ana).getTokenBalance();
-        assertThat(afterCompletion).isEqualByComparingTo("2.00");
+        assertThat(afterCompletion).isEqualByComparingTo(before.add(new BigDecimal("2.00")));
 
         // Aportar a una meta ya cumplida se rechaza, asi que no hay segundo pago.
         // El UNIQUE(reason, reference_id) del libro es la red por debajo.
@@ -132,13 +135,14 @@ class DomainEventsTest {
         when(emailService.send(any())).thenThrow(new RuntimeException("SMTP caido"));
 
         income("300.00");
+        BigDecimal before = walletService.getSummary(ana).getTokenBalance();
         Long goalId = goal("Libros", "300.00");
 
         // No lanza: la meta se cumple igual.
         contribute(goalId, "300.00");
 
         assertThat(goalService.get(ana, goalId).getStatus()).isEqualTo(GoalStatus.COMPLETED);
-        assertThat(walletService.getSummary(ana).getTokenBalance()).isEqualByComparingTo("3.00");
+        assertThat(walletService.getSummary(ana).getTokenBalance()).isEqualByComparingTo(before.add(new BigDecimal("3.00")));
     }
 
     // ------------------------------------------------------------------
