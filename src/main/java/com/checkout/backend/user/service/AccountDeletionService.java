@@ -33,6 +33,7 @@ public class AccountDeletionService {
             "DELETE FROM classification_rules WHERE user_id = ?",
             "DELETE FROM ingest_tokens WHERE user_id = ?",
             "DELETE FROM gmail_connections WHERE user_id = ?",
+            "DELETE FROM whatsapp_links WHERE user_id = ?",
             // Mercado y juegos. Las salas que hospedaba se van con sus jugadores.
             "DELETE FROM watchlist_items WHERE user_id = ?",
             "DELETE FROM race_players WHERE user_id = ? OR room_id IN (SELECT id FROM race_rooms WHERE host_id = ?)",

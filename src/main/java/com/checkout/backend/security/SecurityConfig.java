@@ -68,6 +68,8 @@ public class SecurityConfig {
             "/api/v1/ingest",
             // Google redirige aqui el navegador sin el JWT; el "state" firmado identifica al usuario.
             "/api/v1/gmail/callback",
+            // Twilio entrega los mensajes de WhatsApp sin sesion; se valida su firma (WhatsAppController).
+            "/api/v1/whatsapp/twilio",
             "/v3/api-docs/**",
             "/swagger-ui/**",
             "/swagger-ui.html"
