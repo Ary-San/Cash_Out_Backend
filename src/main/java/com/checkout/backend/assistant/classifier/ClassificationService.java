@@ -7,9 +7,9 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 /**
- * Recorre la cadena en orden (reglas del usuario, Jev si esta configurado,
+ * Recorre la cadena en orden (reglas del usuario, un modelo si esta configurado,
  * palabras clave) y se queda con la primera respuesta. Si un eslabon falla,
- * como Jev sin conexion, se pasa al siguiente: clasificar nunca rompe el registro.
+ * como un modelo sin conexion, se pasa al siguiente: clasificar nunca rompe el registro.
  */
 @Service
 public class ClassificationService {

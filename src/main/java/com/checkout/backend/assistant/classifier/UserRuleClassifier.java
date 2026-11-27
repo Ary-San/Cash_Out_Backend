@@ -50,6 +50,42 @@ public class UserRuleClassifier implements MovementClassifier {
     }
 
     /**
+     * Solo lo seguro: el RUC de la boleta, o una regla que es exactamente la
+     * descripcion completa. Es lo que gana a Claude; un calce parcial ("uber"
+     * dentro de "uber eats pizza") se le pasa como preferencia y decide el.
+     */
+    @Transactional(readOnly = true)
+    public Optional<Classification> exact(ClassificationInput input) {
+        if (input.ruc() != null) {
+            Optional<ClassificationRule> byRuc = rules.findByUserIdAndMatchTypeAndPattern(input.userId(), MatchType.RUC,
+                    input.ruc());
+            if (byRuc.isPresent()) {
+                return byRuc.map(UserRuleClassifier::toClassification);
+            }
+        }
+        String text = Texts.normalize(input.text() == null ? "" : input.text());
+        if (text.isEmpty()) {
+            return Optional.empty();
+        }
+        return rules.findByUserIdAndMatchTypeAndPattern(input.userId(), MatchType.KEYWORD, text)
+                .map(UserRuleClassifier::toClassification);
+    }
+
+    /**
+     * Las reglas por palabras del usuario, para decirselas a Claude como
+     * preferencias. Las mas recientes primero: si hay muchas, son las que mejor
+     * reflejan como clasifica hoy.
+     */
+    @Transactional(readOnly = true)
+    public List<ClassificationRule> preferences(long userId, int limit) {
+        return rules.findByUserIdAndMatchType(userId, MatchType.KEYWORD).stream()
+                .sorted(Comparator.comparing(ClassificationRule::getUpdatedAt,
+                        Comparator.nullsLast(Comparator.reverseOrder())))
+                .limit(limit)
+                .toList();
+    }
+
+    /**
      * Guarda lo que el usuario eligio para que la proxima vez salga solo. Usa
      * el RUC si lo hay; si no, la razon social o la descripcion, siempre que
      * sean cortas. Devuelve false si no habia de donde sacar una regla.

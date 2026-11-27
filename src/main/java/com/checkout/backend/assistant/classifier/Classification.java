@@ -15,7 +15,8 @@ public record Classification(Kind kind, ExpenseCategory category, double confide
 
     public enum Kind { INCOME, EXPENSE }
 
-    public enum Source { USER_RULE, JEV, KEYWORDS }
+    /** JEV queda por compatibilidad con tarjetas viejas; hoy el modelo es CLAUDE. */
+    public enum Source { USER_RULE, CLAUDE, JEV, KEYWORDS }
 
     public record Option(ExpenseCategory category, double probability) {
     }

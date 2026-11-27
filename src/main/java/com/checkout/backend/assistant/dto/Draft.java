@@ -13,7 +13,7 @@ import java.util.List;
  * @param amount              null si no se dijo: la tarjeta lo pide
  * @param category            null en un ingreso
  * @param confidence          de 0 a 1; baja, la tarjeta ofrece las alternativas
- * @param source              quien sugirio: USER_RULE, JEV o KEYWORDS
+ * @param source              quien sugirio: USER_RULE, CLAUDE o KEYWORDS
  * @param warnings            lo que el usuario tiene que revisar, como MISSING_AMOUNT o DUPLICATE_RECEIPT
  * @param ruc                 el RUC del comercio de la boleta (dato publico del negocio, no del comprador),
  *                            para aprender una regla al confirmar; null si vino de un mensaje

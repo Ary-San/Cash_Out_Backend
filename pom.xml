@@ -219,6 +219,14 @@
             <scope>test</scope>
         </dependency>
 
+        <!-- SDK oficial de Claude: el parser de frases (Haiku) y el asistente de finanzas (Sonnet).
+             Sin ANTHROPIC_API_KEY no se crea el cliente y todo sigue como antes. -->
+        <dependency>
+            <groupId>com.anthropic</groupId>
+            <artifactId>anthropic-java</artifactId>
+            <version>3.12.0</version>
+        </dependency>
+
         <!-- Base en memoria solo para tests: deja que Hibernate genere el
              esquema de las 17 entidades y falle aqui si un mapeo esta mal.
              En ejecucion real se usa PostgreSQL. -->
