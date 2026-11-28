@@ -41,13 +41,24 @@ public class GoalCompletedNotifier {
     private static final Logger log = LoggerFactory.getLogger(GoalCompletedNotifier.class);
 
     private final EmailService emailService;
+    private final com.checkout.backend.notification.center.NotificationService notifications;
 
-    public GoalCompletedNotifier(EmailService emailService) {
+    public GoalCompletedNotifier(EmailService emailService,
+                                 com.checkout.backend.notification.center.NotificationService notifications) {
         this.emailService = emailService;
+        this.notifications = notifications;
     }
 
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     public void onGoalCompleted(SavingsGoalCompletedEvent event) {
+        try {
+            notifications.notify(event.userId(), com.checkout.backend.notification.center.Notification.Type.GOAL,
+                    "¡Cumpliste tu meta " + event.goalName() + "!",
+                    "Llegaste a S/ %s y ganaste %s fichas.".formatted(event.targetAmount(), event.tokensAwarded()),
+                    "/metas", "goal:" + event.goalId());
+        } catch (RuntimeException ex) {
+            log.error("No se pudo dejar el aviso de la meta {}", event.goalId(), ex);
+        }
         String body = """
                 Felicidades: cumpliste tu meta "%s".
 

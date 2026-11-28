@@ -42,11 +42,14 @@ public class FinanceTools {
     private final SavingsGoalService goals;
     private final PortfolioService portfolio;
     private final TokenWalletService wallet;
+    private final com.checkout.backend.savings.budget.BudgetService budgets;
     private final Clock clock;
     private final JsonMapper json = JsonMapper.builder().build();
 
     public FinanceTools(MovementService movements, SavingsService savings, SavingsGoalService goals,
-                        PortfolioService portfolio, TokenWalletService wallet, Clock clock) {
+                        PortfolioService portfolio, TokenWalletService wallet,
+                        com.checkout.backend.savings.budget.BudgetService budgets, Clock clock) {
+        this.budgets = budgets;
         this.movements = movements;
         this.savings = savings;
         this.goals = goals;
@@ -76,7 +79,11 @@ public class FinanceTools {
                 tool("get_goals", "Metas de ahorro con objetivo, lo acumulado, el avance y la fecha limite.", obj(),
                         List.of()),
                 tool("get_portfolio", "El portafolio simulado (se invierte con fichas, no con dinero real): fichas "
-                        + "invertidas, valor, ganancia y posiciones.", obj(), List.of()));
+                        + "invertidas, valor, ganancia y posiciones.", obj(), List.of()),
+                tool("get_budgets", "Los presupuestos por categoria de un mes: limite, lo gastado, lo que queda y la "
+                        + "fraccion usada (share 1 = el presupuesto completo; puede pasarse). Usala para 'como voy con mi "
+                        + "presupuesto' o para aconsejar en que recortar. Si no hay ninguno, sugiere crearlos en Resumen.",
+                        obj("month", prop("string", "Mes en formato YYYY-MM; si no se indica, el mes actual")), List.of()));
     }
 
     /**
@@ -94,9 +101,18 @@ public class FinanceTools {
                     "progressPercent", goal.getProgressPercent(), "deadline", String.valueOf(goal.getDeadline()),
                     "status", goal.getStatus().name())).toList();
             case "get_portfolio" -> portfolioSummary(user);
+            case "get_budgets" -> budgets.list(user, month(text(input, "month")));
             default -> throw new IllegalArgumentException("No existe la herramienta " + name + ".");
         };
         return json.writeValueAsString(result);
+    }
+
+    private YearMonth month(String raw) {
+        try {
+            return raw == null ? YearMonth.now(clock) : YearMonth.parse(raw);
+        } catch (RuntimeException e) {
+            throw new IllegalArgumentException("El mes tiene que ser YYYY-MM.");
+        }
     }
 
     private Map<String, Object> overview(User user) {

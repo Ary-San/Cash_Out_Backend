@@ -24,14 +24,27 @@ public class TradeOrderExecutedNotifier {
     private static final Logger log = LoggerFactory.getLogger(TradeOrderExecutedNotifier.class);
 
     private final EmailService emailService;
+    private final com.checkout.backend.notification.center.NotificationService notifications;
 
-    public TradeOrderExecutedNotifier(EmailService emailService) {
+    public TradeOrderExecutedNotifier(EmailService emailService,
+                                      com.checkout.backend.notification.center.NotificationService notifications) {
         this.emailService = emailService;
+        this.notifications = notifications;
     }
 
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     public void onOrderExecuted(TradeOrderExecutedEvent event) {
         String verb = event.side() == OrderSide.BUY ? "compra" : "venta";
+        try {
+            notifications.notify(event.userId(), com.checkout.backend.notification.center.Notification.Type.ORDER,
+                    "Orden de " + verb + " ejecutada: " + event.symbol(),
+                    "%s a %s. Movió %s fichas.".formatted(event.quantity().stripTrailingZeros().toPlainString(),
+                            event.executionPrice(), event.tokensMoved()),
+                    "/portafolio", "order:" + event.orderId());
+        } catch (RuntimeException ex) {
+            // El aviso es una cortesia: la orden ya esta ejecutada.
+            org.slf4j.LoggerFactory.getLogger(TradeOrderExecutedNotifier.class).error("No se pudo dejar el aviso de la orden {}", event.orderId(), ex);
+        }
 
         String body = """
                 Tu orden de %s se ejecuto.

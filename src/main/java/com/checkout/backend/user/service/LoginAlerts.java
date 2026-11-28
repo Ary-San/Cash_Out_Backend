@@ -28,16 +28,27 @@ public class LoginAlerts {
     private static final DateTimeFormatter WHEN = DateTimeFormatter.ofPattern("d 'de' MMMM, h:mm a", Locale.of("es", "PE"));
 
     private final EmailService email;
+    private final com.checkout.backend.notification.center.NotificationService notifications;
     private final Clock clock;
     private final String frontendUrl;
 
-    public LoginAlerts(EmailService email, Clock clock, @Value("${app.frontend-url}") String frontendUrl) {
+    public LoginAlerts(EmailService email, com.checkout.backend.notification.center.NotificationService notifications,
+                       Clock clock, @Value("${app.frontend-url}") String frontendUrl) {
         this.email = email;
+        this.notifications = notifications;
         this.clock = clock;
         this.frontendUrl = frontendUrl.endsWith("/") ? frontendUrl.substring(0, frontendUrl.length() - 1) : frontendUrl;
     }
 
     public void newSignIn(User user, String device, String location) {
+        try {
+            notifications.notify(user.getId(), com.checkout.backend.notification.center.Notification.Type.SECURITY,
+                    "Nuevo inicio de sesión", "%s, cerca de %s. ¿No fuiste tú? Cierra esa sesión en Perfil y cambia tu contraseña."
+                            .formatted(device, location), "/perfil#perfil-sesiones", null);
+        } catch (RuntimeException e) {
+            // Un aviso que falla no puede impedir entrar.
+            log.warn("No se pudo dejar el aviso de inicio nuevo del usuario {}: {}", user.getId(), e.getMessage());
+        }
         try {
             email.send(new EmailDetails(user.getEmail(), "Nuevo inicio de sesión en Cash-Out", """
                     Hola %s:

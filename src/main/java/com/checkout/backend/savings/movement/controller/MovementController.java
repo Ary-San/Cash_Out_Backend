@@ -25,10 +25,45 @@ public class MovementController {
 
     private final MovementService movementService;
     private final CurrentUserProvider currentUser;
+    private final com.checkout.backend.savings.movement.service.MonthExportService export;
 
-    public MovementController(MovementService movementService, CurrentUserProvider currentUser) {
+    public MovementController(MovementService movementService, CurrentUserProvider currentUser,
+                              com.checkout.backend.savings.movement.service.MonthExportService export) {
         this.movementService = movementService;
         this.currentUser = currentUser;
+        this.export = export;
+    }
+
+    /**
+     * GET /api/v1/movements/export?month=YYYY-MM: los movimientos del mes en CSV, para
+     * abrir en Excel o Google Sheets. Sin month, el mes actual.
+     */
+    @GetMapping(value = "/export", produces = "text/csv")
+    public ResponseEntity<String> export(@RequestParam(required = false) String month) {
+        java.time.YearMonth m = month(month);
+        return ResponseEntity.ok()
+                .header(org.springframework.http.HttpHeaders.CONTENT_DISPOSITION,
+                        "attachment; filename=\"cash-out-" + m + ".csv\"")
+                .contentType(org.springframework.http.MediaType.parseMediaType("text/csv; charset=UTF-8"))
+                .body(export.csv(currentUser.requireCurrentUser(), m));
+    }
+
+    /** GET /api/v1/movements/report?month=YYYY-MM: el resumen del mes para armar el PDF. */
+    @GetMapping("/report")
+    public ResponseEntity<com.checkout.backend.savings.movement.service.MonthExportService.MonthReport> report(
+            @RequestParam(required = false) String month) {
+        return ResponseEntity.ok(export.report(currentUser.requireCurrentUser(), month(month)));
+    }
+
+    private static java.time.YearMonth month(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return java.time.YearMonth.now(java.time.ZoneId.of("America/Lima"));
+        }
+        try {
+            return java.time.YearMonth.parse(raw.strip());
+        } catch (java.time.format.DateTimeParseException e) {
+            throw new com.checkout.backend.exceptions.InvalidRequestException("El mes tiene que ser YYYY-MM.");
+        }
     }
 
     /**

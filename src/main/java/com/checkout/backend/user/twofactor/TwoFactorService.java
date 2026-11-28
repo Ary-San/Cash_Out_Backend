@@ -46,11 +46,14 @@ public class TwoFactorService {
     private final ReauthenticationService reauthentication;
     private final RefreshTokenService refreshTokens;
     private final EmailService email;
+    private final com.checkout.backend.notification.center.NotificationService notifications;
     private final Clock clock;
 
     public TwoFactorService(UserRepository users, TwoFactorCodes codes, TotpKeyCipher cipher,
                             ReauthenticationService reauthentication, RefreshTokenService refreshTokens,
-                            EmailService email, Clock clock) {
+                            EmailService email, com.checkout.backend.notification.center.NotificationService notifications,
+                            Clock clock) {
+        this.notifications = notifications;
         this.users = users;
         this.codes = codes;
         this.cipher = cipher;
@@ -160,6 +163,14 @@ public class TwoFactorService {
     }
 
     private void notify(User user, String subject, String body) {
+        try {
+            notifications.notify(user.getId(), com.checkout.backend.notification.center.Notification.Type.SECURITY, subject,
+                    subject.startsWith("Activaste") ? "Desde ahora te pedimos el código de tu app al entrar."
+                            : "Para entrar ya no te pedimos el código. Si no fuiste tú, cambia tu contraseña.",
+                    "/perfil#perfil-2fa", null);
+        } catch (RuntimeException e) {
+            log.warn("No se pudo dejar el aviso de 2FA del usuario {}: {}", user.getId(), e.getMessage());
+        }
         try {
             email.send(new EmailDetails(user.getEmail(), subject, body));
         } catch (RuntimeException e) {

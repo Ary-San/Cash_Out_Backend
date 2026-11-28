@@ -38,6 +38,7 @@ public class ExpenseService {
     private static final Sort DEFAULT_SORT = Sort.by(Sort.Direction.DESC, "date");
 
     private final ExpenseRepository expenseRepository;
+    private final com.checkout.backend.savings.budget.BudgetService budgets;
     private final SavingsService savingsService;
     private final TokenRewards rewards;
     private final ModelMapper mapper;
@@ -45,7 +46,9 @@ public class ExpenseService {
     public ExpenseService(ExpenseRepository expenseRepository,
                           SavingsService savingsService,
                           TokenRewards rewards,
-                          ModelMapper mapper) {
+                          ModelMapper mapper,
+                          com.checkout.backend.savings.budget.BudgetService budgets) {
+        this.budgets = budgets;
         this.expenseRepository = expenseRepository;
         this.savingsService = savingsService;
         this.rewards = rewards;
@@ -77,6 +80,9 @@ public class ExpenseService {
         Expense saved = expenseRepository.save(expense);
         ExpenseResponse response = mapper.map(saved, ExpenseResponse.class);
         response.setTokensEarned(rewards.movementRecorded(user, saved.getId()));
+        // Al 80 % y al 100 % del presupuesto de la categoria, un aviso en la campanita.
+        expenseRepository.flush();
+        budgets.checkAlerts(user, saved.getCategory(), saved.getDate());
         return response;
     }
 
@@ -146,6 +152,8 @@ public class ExpenseService {
         expense.setDate(request.getDate());
         expense.setDescription(request.getDescription());
 
+        expenseRepository.flush();
+        budgets.checkAlerts(user, expense.getCategory(), expense.getDate());
         return mapper.map(expense, ExpenseResponse.class);
     }
 
