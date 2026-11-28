@@ -48,6 +48,9 @@ public class AccountDeletionService {
             "DELETE FROM projections WHERE user_id = ? OR savings_goal_id IN (SELECT id FROM savings_goals WHERE user_id = ?)",
             "DELETE FROM savings_goal_contributions WHERE savings_goal_id IN (SELECT id FROM savings_goals WHERE user_id = ?)",
             "DELETE FROM savings_goals WHERE user_id = ?",
+            // Las cuentas compartidas apuntan a gastos e ingresos: se van antes.
+            "DELETE FROM split_parts WHERE bill_id IN (SELECT id FROM split_bills WHERE user_id = ?)",
+            "DELETE FROM split_bills WHERE user_id = ?",
             "DELETE FROM expenses WHERE user_id = ?",
             "DELETE FROM incomes WHERE user_id = ?",
             "DELETE FROM savings WHERE user_id = ?",
