@@ -128,6 +128,14 @@ services:
       GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
       GMAIL_REDIRECT_URI: ${GMAIL_REDIRECT_URI:-http://localhost:8080/api/v1/gmail/callback}
 
+      # Claude: el asistente de finanzas y la lectura de frases. Sin la clave la
+      # aplicacion arranca igual y esa parte queda apagada.
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      # Cifra la clave de la verificacion en dos pasos. Sin ella no se puede activar.
+      TOTP_KEY: ${TOTP_KEY:-}
+      # WhatsApp por el sandbox de Twilio. Sin el token el webhook responde 404.
+      TWILIO_AUTH_TOKEN: ${TWILIO_AUTH_TOKEN:-}
+
       # Donde abre el enlace del correo de verificacion.
       FRONTEND_URL: ${FRONTEND_URL:-http://localhost:5173}
       # En local no suele haber SMTP: el enlace se intenta mandar, pero no se

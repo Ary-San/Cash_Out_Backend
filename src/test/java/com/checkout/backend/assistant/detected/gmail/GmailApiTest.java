@@ -70,6 +70,7 @@ class GmailApiTest {
     @AfterEach
     void cleanUp() {
         DatabaseCleaner.clean(jdbc);
+        service.forgetSeen();
     }
 
     @Test
@@ -246,6 +247,28 @@ class GmailApiTest {
         confirm(session, "ticket-que-nadie-emitio").andExpect(status().isBadRequest());
 
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM gmail_connections", Integer.class)).isZero();
+    }
+
+    @Test
+    @DisplayName("Volver a leer el mes no vuelve a bajar los correos que ya conoce, y si Google limita la cuota lo dice")
+    void scanSkipsKnownMailAndExplainsTheQuota() throws Exception {
+        connect();
+        when(google.search(eq("acceso"), anyString())).thenReturn(List.of("m1", "promo"));
+        when(google.message("acceso", "m1")).thenReturn(new GmailClient.Message("m1", BCP,
+                "Realizaste un consumo con tu Tarjeta de Débito BCP", Instant.now(), "Realizaste un consumo de S/ 35.90 en TOTTUS"));
+        when(google.message("acceso", "promo")).thenReturn(new GmailClient.Message("promo", BCP, "¡Gana un iPhone!", Instant.now(), "Promoción"));
+
+        scan(false).andExpect(jsonPath("$.added").value(1));
+        scan(false).andExpect(jsonPath("$.added").value(0));
+        // Ni el consumo (ya en la bandeja) ni la promocion se piden otra vez.
+        verify(google, org.mockito.Mockito.times(1)).message("acceso", "m1");
+        verify(google, org.mockito.Mockito.times(1)).message("acceso", "promo");
+
+        when(google.search(eq("acceso"), anyString())).thenReturn(List.of("m1", "promo", "nuevo"));
+        when(google.message("acceso", "nuevo")).thenThrow(new GmailClient.RateLimited("cuota"));
+        mockMvc.perform(post("/api/v1/gmail/scan").param("again", "false").header("Authorization", session))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("vuelve a intentarlo en un minuto")));
     }
 
     private static final String BCP = "BCP Notificaciones <notificaciones@notificacionesbcp.com.pe>";

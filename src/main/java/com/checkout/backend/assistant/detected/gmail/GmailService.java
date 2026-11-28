@@ -3,10 +3,12 @@ package com.checkout.backend.assistant.detected.gmail;
 import com.checkout.backend.assistant.detected.DetectedDtos.IngestRequest;
 import com.checkout.backend.assistant.detected.DetectedMovement.Source;
 import com.checkout.backend.assistant.detected.DetectedMovementRepository;
+import com.checkout.backend.assistant.detected.IngestFingerprint;
 import com.checkout.backend.assistant.detected.IngestService;
 import com.checkout.backend.exceptions.ForbiddenException;
 import com.checkout.backend.exceptions.InvalidRequestException;
 import com.checkout.backend.exceptions.ResourceNotFoundException;
+import com.checkout.backend.exceptions.TooManyRequestsException;
 import com.checkout.backend.security.JwtProperties;
 import com.checkout.backend.user.model.User;
 import java.net.URLEncoder;
@@ -21,6 +23,8 @@ import java.time.ZoneOffset;
 import java.util.Base64;
 import java.util.HexFormat;
 import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
@@ -51,6 +55,12 @@ public class GmailService {
     private final TokenCipher cipher;
     private final IngestService ingest;
     private final DetectedMovementRepository detected;
+    private final IngestFingerprint fingerprints;
+    /** Correos ya bajados que no eran un movimiento (promociones, estados de cuenta): no se vuelven a pedir. */
+    private final Set<String> notMovements = ConcurrentHashMap.newKeySet();
+    /** Cuentas con una lectura del mes en curso: dos a la vez solo gastan el doble de cuota. */
+    private final Set<Long> scanning = ConcurrentHashMap.newKeySet();
+    private static final int NOT_MOVEMENTS_MAX = 50_000;
     private final GmailPendingGrants pending;
     private final GmailReturnTargets returnTargets;
     private final Clock clock;
@@ -60,7 +70,8 @@ public class GmailService {
     public GmailService(GmailProperties properties, GmailClient google, GmailConnectionRepository connections,
                         TokenCipher cipher, IngestService ingest, DetectedMovementRepository detected,
                         GmailPendingGrants pending, GmailReturnTargets returnTargets, Clock clock, JwtProperties jwt,
-                        @Value("${app.frontend-url}") String frontendUrl) {
+                        IngestFingerprint fingerprints, @Value("${app.frontend-url}") String frontendUrl) {
+        this.fingerprints = fingerprints;
         this.pending = pending;
         this.returnTargets = returnTargets;
         this.properties = properties;
@@ -224,11 +235,23 @@ public class GmailService {
         if (connection.getStatus() != GmailConnection.Status.ACTIVE) {
             throw new InvalidRequestException("El permiso de Gmail venció: vuelve a conectar.");
         }
-        LocalDateTime monthStart = LocalDateTime.now(clock).toLocalDate().withDayOfMonth(1).atStartOfDay();
-        if (again) {
-            detected.deleteDiscardedSince(user.getId(), Source.EMAIL, monthStart);
+        if (!scanning.add(user.getId())) {
+            throw new TooManyRequestsException("Ya estamos leyendo tus correos: espera a que termine.");
         }
-        return read(connection, monthStart.atZone(clock.getZone()).toInstant());
+        try {
+            LocalDateTime monthStart = LocalDateTime.now(clock).toLocalDate().withDayOfMonth(1).atStartOfDay();
+            if (again) {
+                detected.deleteDiscardedSince(user.getId(), Source.EMAIL, monthStart);
+                // "Volver a revisar" mira todo de nuevo, tambien lo que la vez anterior no parecio un movimiento.
+                notMovements.removeIf(key -> key.startsWith(user.getId() + ":"));
+            }
+            return read(connection, monthStart.atZone(clock.getZone()).toInstant());
+        } catch (GmailClient.RateLimited e) {
+            throw new TooManyRequestsException("Google limita cuántos correos se leen por minuto. Lo que ya leímos quedó en tu bandeja: "
+                    + "vuelve a intentarlo en un minuto y seguimos desde ahí.");
+        } finally {
+            scanning.remove(user.getId());
+        }
     }
 
     private ScanResult read(GmailConnection connection, Instant since) {
@@ -244,9 +267,20 @@ public class GmailService {
         int read = 0;
         int added = 0;
         for (String id : google.search(access, query(since))) {
+            // Lo que ya esta en la bandeja (o ya se vio que no era un movimiento) no se baja otra vez:
+            // asi "volver a leer el mes" no gasta la cuota de Gmail en correos conocidos.
+            String seenKey = connection.getUserId() + ":" + id;
+            if (notMovements.contains(seenKey) || detected.findByUserIdAndSourceAndFingerprint(connection.getUserId(), Source.EMAIL,
+                    fingerprints.ofNotice(connection.getUserId(), Source.EMAIL, id)).isPresent()) {
+                continue;
+            }
             GmailClient.Message message = google.message(access, id);
             Optional<BankEmailReader.Reading> reading = BankEmailReader.read(message.from(), message.subject(), message.text());
             if (reading.isEmpty()) {
+                if (notMovements.size() >= NOT_MOVEMENTS_MAX) {
+                    notMovements.clear();
+                }
+                notMovements.add(seenKey);
                 continue;
             }
             read++;
@@ -265,6 +299,11 @@ public class GmailService {
     String query(Instant since) {
         String from = properties.senders().stream().collect(Collectors.joining(" OR ", "from:(", ")"));
         return from + " after:" + since.getEpochSecond();
+    }
+
+    /** Lo usan las pruebas: entre una y otra los ids de usuario se repiten. */
+    void forgetSeen() {
+        notMovements.clear();
     }
 
     private void requireConfigured() {

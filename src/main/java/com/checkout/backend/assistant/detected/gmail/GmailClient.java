@@ -27,6 +27,13 @@ public interface GmailClient {
     record Message(String id, String from, String subject, Instant receivedAt, String text) {
     }
 
+    /** Google limita cuanto se lee por minuto y por usuario: hay que esperar y volver a intentar. */
+    class RateLimited extends RuntimeException {
+        public RateLimited(String message) {
+            super(message);
+        }
+    }
+
     /** Google rechazo el permiso: el usuario lo quito o vencio (en modo de prueba, a los 7 dias). */
     class Revoked extends RuntimeException {
         public Revoked(String message) {

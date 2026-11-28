@@ -60,6 +60,14 @@ public class RestGmailClient implements GmailClient {
 
     @Override
     public List<String> search(String accessToken, String query) {
+        try {
+            return searchPages(accessToken, query);
+        } catch (HttpClientErrorException e) {
+            throw limitOr(e);
+        }
+    }
+
+    private List<String> searchPages(String accessToken, String query) {
         List<String> ids = new ArrayList<>();
         String pageToken = "";
         for (int i = 0; i < MAX_PAGES && pageToken != null; i++) {
@@ -81,9 +89,14 @@ public class RestGmailClient implements GmailClient {
     @Override
     @SuppressWarnings("unchecked")
     public Message message(String accessToken, String id) {
-        Map<String, Object> m = http.get().uri(GMAIL + "/messages/{id}?format=full", id)
-                .header("Authorization", "Bearer " + accessToken)
-                .retrieve().body(JSON);
+        Map<String, Object> m;
+        try {
+            m = http.get().uri(GMAIL + "/messages/{id}?format=full", id)
+                    .header("Authorization", "Bearer " + accessToken)
+                    .retrieve().body(JSON);
+        } catch (HttpClientErrorException e) {
+            throw limitOr(e);
+        }
         Map<String, Object> payload = m == null ? Map.of() : (Map<String, Object>) m.getOrDefault("payload", Map.of());
         String from = header(payload, "From");
         String subject = header(payload, "Subject");
@@ -92,6 +105,19 @@ public class RestGmailClient implements GmailClient {
         String plain = part(payload, "text/plain");
         String text = plain != null ? plain : BankEmailReader.htmlToText(part(payload, "text/html"));
         return new Message(id, from, subject, received, text == null ? "" : text);
+    }
+
+    /**
+     * Gmail responde 429, o 403 con "rateLimitExceeded", cuando se pasa la cuota por minuto
+     * del usuario (6000 unidades; cada correo cuesta 5). Eso no es un error del servidor:
+     * se avisa para esperar. Cualquier otro error sigue igual.
+     */
+    static RuntimeException limitOr(HttpClientErrorException e) {
+        String body = e.getResponseBodyAsString();
+        boolean limited = e.getStatusCode().value() == 429
+                || (e.getStatusCode().value() == 403 && (body.contains("rateLimitExceeded") || body.contains("RATE_LIMIT_EXCEEDED")
+                        || body.contains("userRateLimitExceeded")));
+        return limited ? new RateLimited("Gmail: cuota por minuto agotada") : e;
     }
 
     @Override
