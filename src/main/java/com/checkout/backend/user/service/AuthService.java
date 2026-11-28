@@ -20,6 +20,7 @@ import com.checkout.backend.user.model.Role;
 import com.checkout.backend.user.model.User;
 import com.checkout.backend.user.model.UserStatus;
 import com.checkout.backend.user.repository.UserRepository;
+import com.checkout.backend.security.RateLimiter;
 import com.checkout.backend.user.twofactor.TwoFactorChallenges;
 import com.checkout.backend.user.twofactor.TwoFactorCodes;
 import com.checkout.backend.user.verification.EmailVerificationService;
@@ -60,6 +61,10 @@ public class AuthService {
     private final TwoFactorChallenges challenges;
     private final TwoFactorCodes twoFactor;
     private final LoginAlerts loginAlerts;
+    private final RateLimiter rateLimiter;
+
+    /** Codigos del segundo paso por cuenta: pedir desafios nuevos no da intentos sin fin. */
+    static final int TWO_FACTOR_PER_ACCOUNT = 20;
 
     public AuthService(UserRepository userRepository,
                        PasswordEncoder passwordEncoder,
@@ -75,7 +80,8 @@ public class AuthService {
                        EmailVerificationService emailVerification,
                        TwoFactorChallenges challenges,
                        TwoFactorCodes twoFactor,
-                       LoginAlerts loginAlerts) {
+                       LoginAlerts loginAlerts,
+                       RateLimiter rateLimiter) {
         this.userRepository = userRepository;
         this.passwordEncoder = passwordEncoder;
         this.authenticationManager = authenticationManager;
@@ -91,6 +97,7 @@ public class AuthService {
         this.challenges = challenges;
         this.twoFactor = twoFactor;
         this.loginAlerts = loginAlerts;
+        this.rateLimiter = rateLimiter;
     }
 
     /**
@@ -314,6 +321,8 @@ public class AuthService {
         User user = userRepository.findById(userId)
                 .filter(found -> found.getStatus() == UserStatus.ACTIVE)
                 .orElseThrow(() -> new UnauthenticatedException("Credenciales inválidas."));
+        rateLimiter.check("2fa-login:" + userId, TWO_FACTOR_PER_ACCOUNT, java.time.Duration.ofMinutes(15),
+                "Demasiados códigos incorrectos en esta cuenta. Espera unos minutos.");
         if (!twoFactor.verify(user, code)) {
             challenges.fail(challenge);
             throw new UnauthenticatedException("El código no es correcto o ya se usó.");
