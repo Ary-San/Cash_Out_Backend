@@ -26,6 +26,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 /** Registro automatico: avisos con el token personal, las tres capas contra duplicados y la bandeja. */
 @SpringBootTest
+@org.springframework.test.context.TestPropertySource(properties = "detected.auto-register=false")
 @AutoConfigureMockMvc
 class DetectedApiTest {
 
@@ -77,7 +78,7 @@ class DetectedApiTest {
         mockMvc.perform(get("/api/v1/detected").header("Authorization", session))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[0].kind").value("EXPENSE"))
-                .andExpect(jsonPath("$[0].description").value("Tottus"))
+                .andExpect(jsonPath("$[0].description").value("Tottus (supermercado)"))
                 .andExpect(jsonPath("$[0].amount").value(35.90))
                 .andExpect(jsonPath("$[0].paymentMethod").value("CARD"))
                 .andExpect(jsonPath("$[0].occurredAt").value(TODAY + "T13:05:00"))

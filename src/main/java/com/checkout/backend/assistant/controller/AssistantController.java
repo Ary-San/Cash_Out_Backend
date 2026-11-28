@@ -49,6 +49,13 @@ public class AssistantController {
      * Guarda una tarjeta ya revisada: 201 con el id del gasto o ingreso creado.
      * 409 si la boleta ya estaba registrada; 400 si no hay saldo para el gasto.
      */
+    /** La foto de una boleta, un voucher o una captura de Yape: tarjetas para revisar. La foto no se guarda. */
+    @PostMapping(value = "/photo", consumes = org.springframework.http.MediaType.MULTIPART_FORM_DATA_VALUE)
+    public ResponseEntity<DraftsResponse> photo(@org.springframework.web.bind.annotation.RequestParam("image")
+                                                org.springframework.web.multipart.MultipartFile image) throws java.io.IOException {
+        return ResponseEntity.ok(service.photo(currentUser.requireCurrentUser(), image.getBytes()));
+    }
+
     @PostMapping("/confirm")
     public ResponseEntity<ConfirmDraftResponse> confirm(@Valid @RequestBody ConfirmDraftRequest request) {
         return ResponseEntity.status(HttpStatus.CREATED)

@@ -29,6 +29,17 @@ public interface DetectedMovementRepository extends JpaRepository<DetectedMoveme
             """)
     int deleteDiscardedSince(@Param("userId") Long userId, @Param("source") Source source, @Param("since") LocalDateTime since);
 
+    /** "Volver a revisar": los avisos pendientes que quedaron con una descripcion generica, para leerlos mejor. */
+    @Transactional
+    @Modifying
+    @Query("""
+            delete from DetectedMovement d
+            where d.userId = :userId and d.source = :source and d.occurredAt >= :since and d.description = :description
+              and d.status = com.checkout.backend.assistant.detected.DetectedMovement.Status.PENDING
+            """)
+    int deletePendingGenericSince(@Param("userId") Long userId, @Param("source") Source source,
+                                  @Param("description") String description, @Param("since") LocalDateTime since);
+
     List<DetectedMovement> findByUserIdAndStatusInOrderByOccurredAtDesc(Long userId, Collection<Status> statuses);
 
     /**

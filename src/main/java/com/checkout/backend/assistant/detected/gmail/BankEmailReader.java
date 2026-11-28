@@ -92,7 +92,7 @@ public final class BankEmailReader {
         String description = switch (kind) {
             case CARD -> merchant.orElse("Consumo con tarjeta");
             case TRANSFER -> merchant.map(m -> "Transferencia a " + m).orElse("Transferencia");
-            case SERVICE -> merchant.map(m -> "Pago de " + m).orElse("Pago de servicio");
+            case SERVICE -> servicePayment(body).orElse(merchant.map(m -> "Pago de " + m).orElse("Pago de servicio"));
         };
         String words = switch (kind) {
             case CARD -> "consumo";
@@ -151,6 +151,65 @@ public final class BankEmailReader {
     }
 
     /** Sin pasarela delante ni puntuacion al final; "SUCRE C13" queda "Sucre C13". */
+    /** Los campos de la constancia del BCP: etiqueta y valor (en la misma linea o en la siguiente). */
+    private static final Pattern FIELD_LABELS = Pattern.compile(
+            "(empresa|servicio|titular del servicio|c[oó]digo de usuario|cuenta de origen|monto total|fecha y hora|doc\\.? pago"
+                    + "|vencimiento|importe|cargo fijo|mora|operaci[oó]n realizada|n[uú]mero de operaci[oó]n)\\s*:",
+            Pattern.CASE_INSENSITIVE);
+    /** "01 PAGO SOLES", "PAGO", "02 PAGO DOLARES": no dicen que servicio es. */
+    private static final Pattern GENERIC_SERVICE = Pattern.compile("^(\\d+\\s+)?pago(\\s+(soles|d[oó]lares|s/|us\\$))?$", Pattern.CASE_INSENSITIVE);
+    private static final Pattern DUE_DATE = Pattern.compile("(\\d{1,2})/(\\d{1,2})/(\\d{4})");
+    private static final String[] MONTHS = {"enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre",
+            "octubre", "noviembre", "diciembre"};
+
+    /**
+     * Constancia de pago de servicio del BCP (formato real, correo de Ary del 28/11/2026):
+     * "Empresa: WIN INTERNET", "Servicio: 01 PAGO SOLES", "Vencimiento: 28/11/2026",
+     * "Monto total: S/ 58.65". Queda "Pago de WIN Internet (noviembre 2026)": la empresa y
+     * el mes del recibo. El titular, el codigo de usuario y la tarjeta no se usan.
+     */
+    static Optional<String> servicePayment(String body) {
+        Optional<String> company = field(body, "empresa");
+        if (company.isEmpty()) {
+            return Optional.empty();
+        }
+        String name = com.checkout.backend.assistant.classifier.MerchantDirectory.find(company.get())
+                .map(com.checkout.backend.assistant.classifier.MerchantDirectory.Merchant::name)
+                .orElse(BankNoticeReader.titleCase(company.get()));
+        // "*01 PAGO SOLES*": los asteriscos del correo no cambian que el servicio no dice nada.
+        String service = field(body, "servicio").map(s -> s.replaceAll("[*_]", "").strip()).filter(s -> !GENERIC_SERVICE.matcher(s).matches())
+                .filter(s -> !s.equalsIgnoreCase(company.get())).map(s -> s.toLowerCase(Locale.ROOT)).orElse(null);
+        String month = field(body, "vencimiento").flatMap(BankEmailReader::monthOf).orElse(null);
+        return Optional.of("Pago de " + name + (service == null ? "" : " · " + service) + (month == null ? "" : " (" + month + ")"));
+    }
+
+    /** El valor de una etiqueta: lo que sigue en su linea o, si esta vacio, la linea siguiente. */
+    static Optional<String> field(String body, String label) {
+        // Cada etiqueta en su propia linea, aunque el HTML las haya dejado juntas.
+        String[] lines = FIELD_LABELS.matcher(body).replaceAll("\n$0").split("\n");
+        Pattern start = Pattern.compile("^\\s*" + label + "\\s*:\\s*(.*)$", Pattern.CASE_INSENSITIVE);
+        for (int i = 0; i < lines.length; i++) {
+            Matcher m = start.matcher(lines[i]);
+            if (!m.matches()) continue;
+            String value = m.group(1).strip();
+            for (int j = i + 1; value.isEmpty() && j < lines.length; j++) {
+                if (FIELD_LABELS.matcher(lines[j]).lookingAt()) break;
+                value = lines[j].strip();
+            }
+            if (value.length() >= 2 && value.length() <= 60) return Optional.of(value);
+            return Optional.empty();
+        }
+        return Optional.empty();
+    }
+
+    /** "28/11/2026" -> "noviembre 2026". */
+    static Optional<String> monthOf(String date) {
+        Matcher m = DUE_DATE.matcher(date);
+        if (!m.find()) return Optional.empty();
+        int month = Integer.parseInt(m.group(2));
+        return month >= 1 && month <= 12 ? Optional.of(MONTHS[month - 1] + " " + m.group(3)) : Optional.empty();
+    }
+
     static String clean(String merchant) {
         String clean = GATEWAY.matcher(merchant.replaceAll("\\s+", " ").strip()).replaceFirst("")
                 .replaceAll("[*.\\-\\s]+$", "").strip();

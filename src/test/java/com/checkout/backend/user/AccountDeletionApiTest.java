@@ -24,6 +24,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 /** Eliminar la cuenta borra todo lo suyo, nada de nadie mas, y deja el correo libre. */
 @SpringBootTest
+@org.springframework.test.context.TestPropertySource(properties = "detected.auto-register=false")
 @AutoConfigureMockMvc
 class AccountDeletionApiTest {
 

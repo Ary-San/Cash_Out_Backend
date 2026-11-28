@@ -36,7 +36,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * Recibe los avisos de pago que llegan solos y los deja en la bandeja de detectados.
+ * Recibe los avisos de pago que llegan solos y los registra como gasto o ingreso
+ * ({@link AutoRegistration}); lo que podria duplicar algo queda en la bandeja para revisar.
  *
  * Contra duplicados, tres capas (de la mas segura a la mas dificil):
  * 1. El mismo aviso repetido por la misma fuente: misma huella, se ignora en silencio.
@@ -61,12 +62,21 @@ public class IngestService {
     private final IncomeRepository incomes;
     private final SavingsRepository savings;
     private final ExchangeRateService exchange;
+    private final com.checkout.backend.assistant.classifier.MerchantService merchants;
     private final Clock clock;
+    private AutoRegistration autoRegistration;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setAutoRegistration(AutoRegistration autoRegistration) {
+        this.autoRegistration = autoRegistration;
+    }
 
     public IngestService(IngestTokenRepository tokens, UserRepository users, DetectedMovementRepository detected,
                          IngestFingerprint fingerprints, MovementTextParser parser, ClassificationService classifier,
                          ExpenseRepository expenses, IncomeRepository incomes, SavingsRepository savings,
-                         ExchangeRateService exchange, Clock clock) {
+                         ExchangeRateService exchange, com.checkout.backend.assistant.classifier.MerchantService merchants,
+                         Clock clock) {
+        this.merchants = merchants;
         this.tokens = tokens;
         this.users = users;
         this.detected = detected;
@@ -116,8 +126,14 @@ public class IngestService {
         // Si quien manda el aviso ya leyo el comercio (el lector de correos), ese manda sobre el parser.
         String description = request.description() == null || request.description().isBlank()
                 ? movement.description() : request.description().strip();
+        // El comercio del aviso va tambien como comercio: asi se identifica el negocio y no se adivina por palabras.
         Classification suggestion = classifier.classify(
-                new ClassificationInput(userId, description, movement.hint(), null, null));
+                new ClassificationInput(userId, description, movement.hint(), description, null));
+        // Lo que se muestra: "Listo (minimarket)" en vez de "LISTO UTEC", si se sabe que negocio es.
+        boolean described = description != null && (description.startsWith("Pago de ") || description.startsWith("Transferencia"));
+        String shown = suggestion.kind() == com.checkout.backend.assistant.classifier.Classification.Kind.EXPENSE && description != null && !described
+                ? merchants.known(description).map(com.checkout.backend.assistant.classifier.MerchantService.Resolved::display).orElse(description)
+                : description;
         LocalDateTime occurredAt = request.occurredAt() == null
                 ? LocalDateTime.now(clock)
                 : request.occurredAt().atZoneSameInstant(clock.getZone()).toLocalDateTime();
@@ -127,7 +143,7 @@ public class IngestService {
         notice.setSource(request.source());
         notice.setFingerprint(fingerprint);
         notice.setKind(suggestion.kind().name());
-        notice.setDescription(trim(description));
+        notice.setDescription(trim(shown));
         notice.setAmount(movement.amount());
         notice.setCurrency(movement.currency().name());
         if (movement.currency() == Currency.USD && movement.amount() != null) {
@@ -174,7 +190,10 @@ public class IngestService {
             }
         }
         notice.setWarnings(warnings.isEmpty() ? null : String.join(",", warnings));
-        return new IngestResponse(detected.save(notice).getId(), "CREATED");
+        DetectedMovement saved = detected.save(notice);
+        // Se registra solo como gasto o ingreso; la persona lo edita o elimina si hace falta.
+        if (autoRegistration != null) autoRegistration.register(saved);
+        return new IngestResponse(saved.getId(), "CREATED");
     }
 
     /**

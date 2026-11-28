@@ -37,6 +37,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 /** Conectar Gmail y leer los correos del banco, con Google reemplazado por un doble. */
 @SpringBootTest
+@org.springframework.test.context.TestPropertySource(properties = "detected.auto-register=false")
 @AutoConfigureMockMvc
 @TestPropertySource(properties = {
         "gmail.client-id=client-de-pruebas.apps.googleusercontent.com",
@@ -269,6 +270,38 @@ class GmailApiTest {
         mockMvc.perform(post("/api/v1/gmail/scan").param("again", "false").header("Authorization", session))
                 .andExpect(status().isTooManyRequests())
                 .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("vuelve a intentarlo en un minuto")));
+    }
+
+    @Test
+    @DisplayName("Un consumo en LISTO UTEC llega como comida y dice qué es: Listo (minimarket), no educación")
+    void merchantDefinesTheCategory() throws Exception {
+        connect();
+        when(google.search(eq("acceso"), anyString())).thenReturn(List.of("m1"));
+        when(google.message("acceso", "m1")).thenReturn(new GmailClient.Message("m1", BCP,
+                "Realizaste un consumo con tu Tarjeta de Débito BCP", Instant.now(),
+                "Realizaste un consumo de S/ 8.50 con tu Tarjeta de Debito BCP en LISTO UTEC."));
+        scan(false).andExpect(jsonPath("$.added").value(1));
+
+        assertThat(jdbc.queryForObject("SELECT description FROM detected_movements", String.class)).isEqualTo("Listo (minimarket)");
+        assertThat(jdbc.queryForObject("SELECT category FROM detected_movements", String.class)).isEqualTo("FOOD");
+    }
+
+    @Test
+    @DisplayName("Una constancia de pago de servicio sin empresa reconocida entra igual, y 'Volver a revisar' la vuelve a leer")
+    void servicePaymentWithoutCompany() throws Exception {
+        connect();
+        when(google.search(eq("acceso"), anyString())).thenReturn(List.of("s1"));
+        when(google.message("acceso", "s1")).thenReturn(new GmailClient.Message("s1", BCP,
+                "ENVIO AUTOMATICO - CONSTANCIA DE PAGO DE SERVICIO - BANCA MOVIL BCP", Instant.now(),
+                "Pagaste un servicio desde Banca Movil BCP\nLUZ DEL SUR\nMonto pagado S/ 58.65"));
+        scan(false).andExpect(jsonPath("$.added").value(1));
+        assertThat(jdbc.queryForObject("SELECT description FROM detected_movements", String.class)).isEqualTo("Pago de servicio");
+
+        // Sin Claude en las pruebas vuelve a quedar generica, pero se volvio a leer (no se quedo la vieja).
+        long before = jdbc.queryForObject("SELECT id FROM detected_movements", Long.class);
+        scan(true).andExpect(jsonPath("$.added").value(1));
+        assertThat(jdbc.queryForObject("SELECT id FROM detected_movements", Long.class)).isNotEqualTo(before);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM detected_movements", Integer.class)).isEqualTo(1);
     }
 
     private static final String BCP = "BCP Notificaciones <notificaciones@notificacionesbcp.com.pe>";

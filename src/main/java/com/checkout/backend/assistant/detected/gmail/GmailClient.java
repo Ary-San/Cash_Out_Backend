@@ -17,6 +17,14 @@ public interface GmailClient {
 
     Message message(String accessToken, String id);
 
+    /**
+     * Solo remitente, asunto, fecha y el fragmento que Gmail muestra en la bandeja (en
+     * text): para las suscripciones no hace falta bajar el correo entero.
+     */
+    default Message metadata(String accessToken, String id) {
+        return message(accessToken, id);
+    }
+
     /** Avisa a Google que Cash-Out deja de usar el permiso. Si falla, igual se borra de la base. */
     void revoke(String refreshToken);
 

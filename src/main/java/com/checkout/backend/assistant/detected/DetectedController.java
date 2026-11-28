@@ -49,9 +49,16 @@ public class DetectedController {
                 .body(response);
     }
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private AutoRegistration autoRegistration;
+
     @GetMapping("/detected")
     public ResponseEntity<List<DetectedResponse>> pending() {
-        return ResponseEntity.ok(service.pending(currentUser.requireCurrentUser()));
+        var user = currentUser.requireCurrentUser();
+        // Lo que quedo de antes (o un pago en dolares que ya tiene tipo de cambio) se registra solo; queda lo que hay que revisar.
+        service.pending(user);
+        if (autoRegistration != null) autoRegistration.registerPending(user);
+        return ResponseEntity.ok(service.pending(user));
     }
 
     @PostMapping("/detected/{id}/confirm")

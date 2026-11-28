@@ -147,4 +147,56 @@ class BankEmailReaderTest {
         assertThat(text).doesNotContain("<").doesNotContain("color");
         assertThat(BankEmailReader.merchant(text)).contains("Blizzard Entertainment");
     }
+
+    /** La constancia real del 28/11/2026 (datos personales cambiados), con cada valor en la linea de abajo. */
+    private static final String SERVICE_STACKED = """
+            Hola ARY FERNANDO,
+            ¡Tu operación se realizó con éxito!
+            Operación realizada:
+            Pago de servicios
+            Número de operación:
+            00000000
+            Fecha y hora:
+            Sábado, 28 Noviembre 2026 - 07:47 A. M.
+            Empresa:
+            WIN INTERNET
+            Servicio:
+            01 PAGO SOLES
+            Titular del servicio:
+            XXXX XXXX
+            Código de usuario:
+            00000000
+            Cuenta de origen:
+            Tarjeta de crédito **** 0000
+            Monto total:
+            S/ 58.65
+            Nº 1
+            Doc. pago:
+            SR11-00000000
+            Vencimiento:
+            28/11/2026
+            Importe:
+            S/ 58.65
+            Cargo fijo:
+            S/ 0.00
+            Mora:
+            S/ 0.00
+            """;
+
+    @Test
+    @DisplayName("Constancia de pago de servicio del BCP: la empresa y el mes del recibo, sin el titular ni la tarjeta")
+    void servicePayment() {
+        String subject = "ENVIO AUTOMATICO - CONSTANCIA DE PAGO DE SERVICIO - BANCA MOVIL BCP";
+        String from = "BCP Notificaciones <notificaciones@notificacionesbcp.com.pe>";
+        Reading stacked = BankEmailReader.read(from, subject, SERVICE_STACKED).orElseThrow();
+        assertThat(stacked.description()).isEqualTo("Pago de WIN Internet (noviembre 2026)");
+        assertThat(stacked.text()).isEqualTo("pago de servicio 58.65");
+
+        // El mismo correo con las etiquetas y los valores en una sola linea (como puede quedar el HTML).
+        String inline = "Operación realizada: Pago de servicios Fecha y hora: Sábado, 28 Noviembre 2026 Empresa: SEDAPAL "
+                + "Servicio: RECIBO DE AGUA Titular del servicio: XXXX XXXX Monto total: S/ 74.20 Vencimiento: 15/10/2026";
+        Reading oneLine = BankEmailReader.read(from, subject, inline).orElseThrow();
+        assertThat(oneLine.description()).isEqualTo("Pago de Sedapal · recibo de agua (octubre 2026)");
+        assertThat(oneLine.description()).doesNotContain("XXXX");
+    }
 }

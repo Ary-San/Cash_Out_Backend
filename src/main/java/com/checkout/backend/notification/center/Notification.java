@@ -26,7 +26,7 @@ import lombok.Setter;
 public class Notification {
 
     /** De que se trata: define el icono en los fronts. */
-    public enum Type { BUDGET, SECURITY, GOAL, ORDER, GENERAL }
+    public enum Type { BUDGET, SECURITY, GOAL, ORDER, SOCIAL, GENERAL }
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)

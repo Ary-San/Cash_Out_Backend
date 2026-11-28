@@ -131,6 +131,8 @@ services:
       # Claude: el asistente de finanzas y la lectura de frases. Sin la clave la
       # aplicacion arranca igual y esa parte queda apagada.
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      # Motor de suscripciones: legacy, shadow (el nuevo solo registra) o sie.
+      SUBSCRIPTIONS_ENGINE: ${SUBSCRIPTIONS_ENGINE:-sie}
       # Cifra la clave de la verificacion en dos pasos. Sin ella no se puede activar.
       TOTP_KEY: ${TOTP_KEY:-}
       # WhatsApp por el sandbox de Twilio. Sin el token el webhook responde 404.

@@ -26,7 +26,7 @@ import java.util.regex.Pattern;
  * hacer nada (sus herramientas son de solo lectura y sobre el mismo usuario) y
  * que lo que diga no puede llevar a ningun lado.
  */
-final class UntrustedText {
+public final class UntrustedText {
 
     /** Enlaces con esquema, con www, o un dominio seguido de una ruta. Un dominio suelto (netflix.com) es informacion, no un enlace. */
     private static final Pattern LINK = Pattern.compile(
@@ -39,7 +39,7 @@ final class UntrustedText {
     }
 
     /** Un texto de terceros listo para dárselo al modelo. */
-    static String clean(String text, int max) {
+    public static String clean(String text, int max) {
         if (text == null) {
             return null;
         }
@@ -51,7 +51,7 @@ final class UntrustedText {
     }
 
     /** La respuesta del modelo sin enlaces. */
-    static String scrub(String text) {
+    public static String scrub(String text) {
         return text == null ? null : LINK.matcher(text).replaceAll(LINK_REMOVED);
     }
 

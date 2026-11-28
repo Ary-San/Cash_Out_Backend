@@ -11,6 +11,7 @@ import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Optional;
 import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 
@@ -26,6 +27,8 @@ public class KeywordClassifier implements MovementClassifier {
     /** Ni con todas las palabras a favor pasa de aqui: una regla del usuario o Jev saben mas. */
     static final double MAX_CONFIDENCE = 0.6;
     static final double UNKNOWN_CONFIDENCE = 0.2;
+    /** Un negocio del directorio: es lo mas seguro despues de una regla del usuario. */
+    static final double DIRECTORY_CONFIDENCE = 0.95;
 
     private static final Map<ExpenseCategory, List<String>> WORDS = Map.of(
             ExpenseCategory.FOOD, List.of("menu", "almuerzo", "desayuno", "cena", "lonche", "comida", "chifa",
@@ -66,6 +69,12 @@ public class KeywordClassifier implements MovementClassifier {
                     List.of(), Source.KEYWORDS));
         }
 
+        // Un negocio conocido ("Listo", "Madam Tusan") dice mas que cualquier palabra suelta ("utec").
+        Optional<MerchantDirectory.Merchant> known = MerchantDirectory.find(
+                (input.text() == null ? "" : input.text()) + " " + (input.merchantName() == null ? "" : input.merchantName()));
+        if (known.isPresent()) {
+            return Optional.of(new Classification(Kind.EXPENSE, known.get().category(), DIRECTORY_CONFIDENCE, List.of(), Source.KEYWORDS));
+        }
         Map<ExpenseCategory, Integer> votes = votes(text);
         if (votes.isEmpty()) {
             return Optional.of(new Classification(Kind.EXPENSE, ExpenseCategory.OTHER, UNKNOWN_CONFIDENCE, List.of(),

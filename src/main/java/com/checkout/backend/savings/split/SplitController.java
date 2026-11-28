@@ -44,6 +44,18 @@ public class SplitController {
         return ResponseEntity.ok(SplitPhrase.read(text));
     }
 
+    /** Las cuentas de mis amigos donde aparezco. */
+    @GetMapping("/owed")
+    public ResponseEntity<List<SplitService.OwedResponse>> owed() {
+        return ResponseEntity.ok(splits.owed(currentUser.requireCurrentUser()));
+    }
+
+    /** "Ya te pagué" o "recuerda que me debes", al dueño de la cuenta. */
+    @PostMapping("/owed/{partId}/nudge")
+    public ResponseEntity<SplitService.OwedResponse> nudge(@PathVariable Long partId) {
+        return ResponseEntity.ok(splits.nudge(currentUser.requireCurrentUser(), partId));
+    }
+
     @GetMapping("/{id}")
     public ResponseEntity<SplitService.BillResponse> get(@PathVariable Long id) {
         return ResponseEntity.ok(splits.get(currentUser.requireCurrentUser(), id));

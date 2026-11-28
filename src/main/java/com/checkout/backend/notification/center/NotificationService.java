@@ -31,10 +31,12 @@ public class NotificationService {
     static final int MAX_PAGE = 50;
 
     private final NotificationRepository notifications;
+    private final com.checkout.backend.notification.push.PushService push;
     private final Clock clock;
 
-    public NotificationService(NotificationRepository notifications, Clock clock) {
+    public NotificationService(NotificationRepository notifications, com.checkout.backend.notification.push.PushService push, Clock clock) {
         this.notifications = notifications;
+        this.push = push;
         this.clock = clock;
     }
 
@@ -65,6 +67,8 @@ public class NotificationService {
         notification.setCreatedAt(LocalDateTime.now(clock));
         try {
             notifications.saveAndFlush(notification);
+            // Tambien a la barra del celular (si tiene la app instalada y la sesion abierta).
+            push.send(userId, notification.getTitle(), notification.getBody(), link);
         } catch (DataIntegrityViolationException e) {
             // Dos avisos iguales a la vez: el UNIQUE se quedo con uno, que es lo que se queria.
             log.debug("Aviso repetido {} del usuario {}: se ignora", dedupeKey, userId);

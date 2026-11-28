@@ -19,6 +19,10 @@ public interface UserRepository extends JpaRepository<User, Long> {
 
     Optional<User> findByGoogleSubject(String googleSubject);
 
+    Optional<User> findByFriendCode(String friendCode);
+
+    boolean existsByFriendCode(String friendCode);
+
     boolean existsByEmail(String email);
 
 }

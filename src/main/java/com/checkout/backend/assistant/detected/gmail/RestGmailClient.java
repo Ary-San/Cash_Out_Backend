@@ -121,6 +121,24 @@ public class RestGmailClient implements GmailClient {
     }
 
     @Override
+    @SuppressWarnings("unchecked")
+    public Message metadata(String accessToken, String id) {
+        Map<String, Object> m;
+        try {
+            m = http.get().uri(GMAIL + "/messages/{id}?format=metadata&metadataHeaders=From&metadataHeaders=Subject", id)
+                    .header("Authorization", "Bearer " + accessToken)
+                    .retrieve().body(JSON);
+        } catch (HttpClientErrorException e) {
+            throw limitOr(e);
+        }
+        Map<String, Object> payload = m == null ? Map.of() : (Map<String, Object>) m.getOrDefault("payload", Map.of());
+        Instant received = m == null || m.get("internalDate") == null ? Instant.now()
+                : Instant.ofEpochMilli(Long.parseLong(m.get("internalDate").toString()));
+        String snippet = m == null || m.get("snippet") == null ? "" : String.valueOf(m.get("snippet"));
+        return new Message(id, header(payload, "From"), header(payload, "Subject"), received, snippet);
+    }
+
+    @Override
     public void revoke(String refreshToken) {
         try {
             http.post().uri("https://oauth2.googleapis.com/revoke?token={t}", refreshToken).retrieve().toBodilessEntity();

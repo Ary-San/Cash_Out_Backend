@@ -118,6 +118,15 @@ public class User {
     @Column(name = "totp_last_step")
     private Long totpLastStep;
 
+    /** El codigo personal para que otros lo agreguen como amigo. Se crea la primera vez que se pide. */
+    @Column(name = "friend_code", length = 8, unique = true)
+    private String friendCode;
+
+    /** Si los amigos pueden ver su tarjeta social (fichas ganadas, racha, insignias y juegos). */
+    @Column(name = "social_visible", nullable = false)
+    @Builder.Default
+    private boolean socialVisible = true;
+
     /** Identity is the primary key; two unsaved instances are only equal to themselves. */
     @Override
     public boolean equals(Object o) {

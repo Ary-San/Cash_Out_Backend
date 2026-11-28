@@ -11,5 +11,6 @@ public enum TokenReason {
     WELCOME,
     MOVEMENT,
     DAILY_BONUS,
-    ROOM_PRIZE
+    ROOM_PRIZE,
+    SAVINGS_CHALLENGE
 }

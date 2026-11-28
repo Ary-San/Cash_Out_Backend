@@ -52,4 +52,12 @@ public class SplitPart {
     @Column(name = "reimbursement_income_id")
     private Long reimbursementIncomeId;
 
+    /** Si la persona es un amigo de la app: ve su parte en su app y puede avisar que ya pago. */
+    @Column(name = "friend_user_id")
+    private Long friendUserId;
+
+    /** Ultima vez que el amigo aviso o recordo (una vez al dia). */
+    @Column(name = "nudged_at")
+    private LocalDateTime nudgedAt;
+
 }

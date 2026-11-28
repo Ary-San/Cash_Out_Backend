@@ -20,7 +20,9 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.Base64;
+import java.util.List;
 import java.util.HexFormat;
 import java.util.Optional;
 import java.util.Set;
@@ -56,6 +58,31 @@ public class GmailService {
     private final IngestService ingest;
     private final DetectedMovementRepository detected;
     private final IngestFingerprint fingerprints;
+    private final BankNoticeReader notices;
+    private final ReceiptEnricher receipts;
+    private final com.checkout.backend.assistant.classifier.MerchantService merchants;
+
+    private com.checkout.backend.assistant.detected.AutoRegistration autoRegistration;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setAutoRegistration(com.checkout.backend.assistant.detected.AutoRegistration autoRegistration) {
+        this.autoRegistration = autoRegistration;
+    }
+
+    /** Lo que se averiguo despues: al aviso y, si ya se registro solo, al gasto. Sin el componente (pruebas), solo al aviso. */
+    private void refine(com.checkout.backend.assistant.detected.DetectedMovement notice, String description, String category) {
+        if (autoRegistration != null) {
+            autoRegistration.refine(notice, description, category);
+            return;
+        }
+        if (description != null) notice.setDescription(description);
+        if (category != null) notice.setCategory(category);
+    }
+    private final com.checkout.backend.notification.center.NotificationService notifications;
+    private final java.util.concurrent.Executor background;
+    /** En las pruebas va en el mismo hilo (gmail.background=false). */
+    @Value("${gmail.background:true}")
+    private boolean inBackground = true;
     /** Correos ya bajados que no eran un movimiento (promociones, estados de cuenta): no se vuelven a pedir. */
     private final Set<String> notMovements = ConcurrentHashMap.newKeySet();
     /** Cuentas con una lectura del mes en curso: dos a la vez solo gastan el doble de cuota. */
@@ -70,8 +97,17 @@ public class GmailService {
     public GmailService(GmailProperties properties, GmailClient google, GmailConnectionRepository connections,
                         TokenCipher cipher, IngestService ingest, DetectedMovementRepository detected,
                         GmailPendingGrants pending, GmailReturnTargets returnTargets, Clock clock, JwtProperties jwt,
-                        IngestFingerprint fingerprints, @Value("${app.frontend-url}") String frontendUrl) {
+                        IngestFingerprint fingerprints, BankNoticeReader notices, ReceiptEnricher receipts,
+                        com.checkout.backend.notification.center.NotificationService notifications,
+                        com.checkout.backend.assistant.classifier.MerchantService merchants,
+                        @org.springframework.beans.factory.annotation.Qualifier("mailExecutor") java.util.concurrent.Executor background,
+                        @Value("${app.frontend-url}") String frontendUrl) {
+        this.notifications = notifications;
+        this.merchants = merchants;
+        this.background = background;
         this.fingerprints = fingerprints;
+        this.notices = notices;
+        this.receipts = receipts;
         this.pending = pending;
         this.returnTargets = returnTargets;
         this.properties = properties;
@@ -89,7 +125,8 @@ public class GmailService {
     }
 
     /** Cuantos correos del banco se revisaron y cuantos movimientos nuevos entraron a la bandeja. */
-    public record ScanResult(int read, int added) {
+    /** @param background seguimos con otros avisos y recibos en segundo plano (se avisa en la campanita) */
+    public record ScanResult(int read, int added, boolean background) {
     }
 
     @Transactional(readOnly = true)
@@ -220,7 +257,7 @@ public class GmailService {
                 ? now.atZone(clock.getZone()).toInstant()
                 // Un minuto de solape: un correo que llego justo durante la lectura anterior no se pierde (y si se lee dos veces, la huella lo descarta).
                 : connection.getLastCheckedAt().minusMinutes(1).atZone(clock.getZone()).toInstant();
-        return read(connection, since).added();
+        return read(connection, since, false).added();
     }
 
     /**
@@ -242,10 +279,12 @@ public class GmailService {
             LocalDateTime monthStart = LocalDateTime.now(clock).toLocalDate().withDayOfMonth(1).atStartOfDay();
             if (again) {
                 detected.deleteDiscardedSince(user.getId(), Source.EMAIL, monthStart);
+                // Las constancias de pago de servicio que quedaron sin empresa vuelven a leerse (si siguen sin confirmar).
+                detected.deletePendingGenericSince(user.getId(), Source.EMAIL, "Pago de servicio", monthStart);
                 // "Volver a revisar" mira todo de nuevo, tambien lo que la vez anterior no parecio un movimiento.
                 notMovements.removeIf(key -> key.startsWith(user.getId() + ":"));
             }
-            return read(connection, monthStart.atZone(clock.getZone()).toInstant());
+            return read(connection, monthStart.atZone(clock.getZone()).toInstant(), true);
         } catch (GmailClient.RateLimited e) {
             throw new TooManyRequestsException("Google limita cuántos correos se leen por minuto. Lo que ya leímos quedó en tu bandeja: "
                     + "vuelve a intentarlo en un minuto y seguimos desde ahí.");
@@ -254,18 +293,117 @@ public class GmailService {
         }
     }
 
-    private ScanResult read(GmailConnection connection, Instant since) {
+    /**
+     * Para buscar suscripciones: los correos que cumplen la busqueda, solo con remitente,
+     * asunto, fecha y fragmento (nunca el correo entero, y nada se guarda). Hasta max.
+     */
+    /** Los remitentes de los bancos configurados (sus avisos de consumo prueban un cobro). */
+    public java.util.List<String> bankSenders() {
+        return properties.senders();
+    }
+
+    /**
+     * Como searchMetadata, pero con el texto del correo (recortado por quien lo usa):
+     * el monto y el "te cobramos" suelen estar en el cuerpo, no en el fragmento.
+     */
+    public java.util.List<GmailClient.Message> searchFull(User user, String query, int max) {
+        return search(user, query, max, true);
+    }
+
+    public java.util.List<GmailClient.Message> searchMetadata(User user, String query, int max) {
+        return search(user, query, max, false);
+    }
+
+    private java.util.List<GmailClient.Message> search(User user, String query, int max, boolean full) {
+        requireConfigured();
+        GmailConnection connection = connections.findByUserId(user.getId())
+                .orElseThrow(() -> new ResourceNotFoundException("Primero conecta tu Gmail."));
+        if (connection.getStatus() != GmailConnection.Status.ACTIVE) {
+            throw new InvalidRequestException("El permiso de Gmail venció: vuelve a conectar.");
+        }
         String access;
         try {
             access = google.accessToken(cipher.decrypt(connection.getRefreshToken()));
         } catch (GmailClient.Revoked e) {
             connection.setStatus(GmailConnection.Status.EXPIRED);
             connections.save(connection);
-            return new ScanResult(0, 0);
+            throw new InvalidRequestException("El permiso de Gmail venció: vuelve a conectar.");
+        }
+        java.util.List<String> ids;
+        try {
+            ids = google.search(access, query).stream().limit(max).toList();
+        } catch (GmailClient.RateLimited e) {
+            throw new TooManyRequestsException("Google limita cuántos correos se leen por minuto. Inténtalo en un minuto.");
+        }
+        // Uno por uno y sin apuro: Gmail tambien limita por segundo. Si igual corta, se
+        // espera un poco y se reintenta una vez; si vuelve a cortar, se sigue con lo leido.
+        java.util.List<GmailClient.Message> mails = new java.util.ArrayList<>();
+        for (String id : ids) {
+            GmailClient.Message mail = fetch(access, id, full);
+            if (mail == null) {
+                pause(PAUSE_AFTER_LIMIT_MS);
+                mail = fetch(access, id, full);
+            }
+            if (mail == null) {
+                break;
+            }
+            mails.add(mail);
+            pause(PAUSE_BETWEEN_MS);
+        }
+        if (mails.isEmpty() && !ids.isEmpty()) {
+            throw new TooManyRequestsException("Google limita cuántos correos se leen por minuto. Inténtalo en un minuto.");
+        }
+        return mails;
+    }
+
+    /** Recibos buscados por lectura: alcanza para el dia a dia y no dispara el costo. */
+    private static final int MAX_ENRICHED = 30;
+
+    /** Entre correo y correo (unos 12 por segundo, bajo el limite de Gmail). */
+    private static final long PAUSE_BETWEEN_MS = 80;
+    private static final long PAUSE_AFTER_LIMIT_MS = 3000;
+
+    private GmailClient.Message fetch(String access, String id, boolean full) {
+        try {
+            return full ? google.message(access, id) : google.metadata(access, id);
+        } catch (GmailClient.RateLimited e) {
+            return null;
+        }
+    }
+
+    /** Se puede apagar en las pruebas (gmail.pace=false). */
+    @org.springframework.beans.factory.annotation.Value("${gmail.pace:true}")
+    private boolean pace = true;
+
+    private void pause(long ms) {
+        if (!pace) return;
+        try {
+            Thread.sleep(ms);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    /**
+     * Lee los correos nuevos. Lo rapido (avisos con regla fija, como los del BCP) entra
+     * al momento; lo lento (avisos de otros bancos que lee Claude y los recibos que dicen
+     * que se compro) sigue en segundo plano y, si lo pidio la persona, avisa al terminar.
+     */
+    private ScanResult read(GmailConnection connection, Instant since, boolean askedByUser) {
+        String access;
+        try {
+            access = google.accessToken(cipher.decrypt(connection.getRefreshToken()));
+        } catch (GmailClient.Revoked e) {
+            connection.setStatus(GmailConnection.Status.EXPIRED);
+            connections.save(connection);
+            return new ScanResult(0, 0, false);
         }
         LocalDateTime now = LocalDateTime.now(clock);
         int read = 0;
         int added = 0;
+        List<GmailClient.Message> forClaude = new ArrayList<>();
+        List<Long> created = new ArrayList<>();
+        java.util.Map<Long, GmailClient.Message> services = new java.util.LinkedHashMap<>();
         for (String id : google.search(access, query(since))) {
             // Lo que ya esta en la bandeja (o ya se vio que no era un movimiento) no se baja otra vez:
             // asi "volver a leer el mes" no gasta la cuota de Gmail en correos conocidos.
@@ -277,10 +415,8 @@ public class GmailService {
             GmailClient.Message message = google.message(access, id);
             Optional<BankEmailReader.Reading> reading = BankEmailReader.read(message.from(), message.subject(), message.text());
             if (reading.isEmpty()) {
-                if (notMovements.size() >= NOT_MOVEMENTS_MAX) {
-                    notMovements.clear();
-                }
-                notMovements.add(seenKey);
+                // Sin regla fija (otro banco u otro tipo de aviso): lo lee Claude despues, en segundo plano.
+                forClaude.add(message);
                 continue;
             }
             read++;
@@ -289,10 +425,83 @@ public class GmailService {
             if ("CREATED".equals(result.result()) || "MERGED".equals(result.result())) {
                 added++;
             }
+            if ("CREATED".equals(result.result())) {
+                created.add(result.id());
+                // La regla del BCP no siempre encuentra la empresa del pago de servicio: Claude la lee despues.
+                if ("Pago de servicio".equals(reading.get().description())) services.put(result.id(), message);
+            }
         }
         connection.setLastCheckedAt(now);
         connections.save(connection);
-        return new ScanResult(read, added);
+        boolean later = !forClaude.isEmpty() || !created.isEmpty();
+        if (later) {
+            long userId = connection.getUserId();
+            Runnable rest = () -> finishLater(userId, access, forClaude, created, services, askedByUser);
+            if (inBackground) background.execute(rest);
+            else rest.run();
+        }
+        return new ScanResult(read, added, later && claudeAvailable());
+    }
+
+    /**
+     * La parte lenta: los avisos sin regla (los lee Claude y se verifican contra el
+     * correo) y los recibos de los consumos nuevos, para saber que se compro.
+     */
+    private void finishLater(long userId, String access, List<GmailClient.Message> forClaude, List<Long> created,
+                             java.util.Map<Long, GmailClient.Message> services, boolean askedByUser) {
+        int extra = 0;
+        int enriched = 0;
+        List<Long> all = new ArrayList<>(created);
+        try {
+            // Pagos de servicio: que empresa y que se pago ("Pago de Luz Del Sur · recibo de luz"), y su categoria.
+            for (var entry : services.entrySet()) {
+                Optional<BankNoticeReader.Service> service = notices.service(userId, entry.getValue());
+                if (service.isEmpty()) continue;
+                detected.findById(entry.getKey()).filter(com.checkout.backend.assistant.detected.AutoRegistration::refinable)
+                        .ifPresent(d -> {
+                            String category = merchants.resolve(userId, service.get().company()).map(m -> m.category().name())
+                                    .orElse(com.checkout.backend.savings.expense.model.ExpenseCategory.SERVICES.name());
+                            // Al aviso y, si ya se registro solo, al gasto (si la persona no lo cambio).
+                            refine(d, service.get().description(), category);
+                            detected.save(d);
+                        });
+                enriched++;
+                all.remove(entry.getKey());
+            }
+            for (GmailClient.Message message : forClaude) {
+                Optional<BankEmailReader.Reading> reading = notices.read(userId, message);
+                if (reading.isEmpty()) {
+                    if (notMovements.size() >= NOT_MOVEMENTS_MAX) notMovements.clear();
+                    notMovements.add(userId + ":" + message.id());
+                    continue;
+                }
+                var result = ingest.ingestFor(userId, new IngestRequest(Source.EMAIL, reading.get().text(), message.id(),
+                        message.receivedAt().atOffset(ZoneOffset.UTC), reading.get().description()));
+                if ("CREATED".equals(result.result())) {
+                    extra++;
+                    all.add(result.id());
+                }
+            }
+            for (Long id : all.subList(0, Math.min(all.size(), MAX_ENRICHED))) {
+                if (receipts.enrich(userId, access, id, properties.senders())) enriched++;
+            }
+        } catch (RuntimeException e) {
+            log.warn("No se termino de leer los correos en segundo plano: {}", e.getMessage());
+        }
+        if (askedByUser && (extra > 0 || enriched > 0)) {
+            String body = (extra > 0 ? (extra == 1 ? "Llegó 1 movimiento más" : "Llegaron " + extra + " movimientos más") + " de otros avisos. " : "")
+                    + (enriched > 0 ? "Completamos " + enriched + (enriched == 1 ? " descripción" : " descripciones") + " con lo que compraste." : "");
+            try {
+                notifications.notify(userId, com.checkout.backend.notification.center.Notification.Type.GENERAL,
+                        "Terminamos de leer tus correos", body.strip(), "/movimientos", null);
+            } catch (RuntimeException e) {
+                log.warn("No se pudo avisar el fin de la lectura: {}", e.getMessage());
+            }
+        }
+    }
+
+    private boolean claudeAvailable() {
+        return receipts.available();
     }
 
     /** Solo los remitentes de los bancos, y solo lo posterior a la ultima lectura. */

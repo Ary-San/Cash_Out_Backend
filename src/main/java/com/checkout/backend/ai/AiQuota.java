@@ -26,7 +26,8 @@ import org.springframework.stereotype.Component;
 @Component
 public class AiQuota {
 
-    public enum Use { PARSER, ASSISTANT }
+    /** PHOTO: leer la foto de una boleta. MONTHLY: escribir "Tu mes". SUBSCRIPTIONS: buscar suscripciones en Gmail. */
+    public enum Use { PARSER, ASSISTANT, PHOTO, MONTHLY, SUBSCRIPTIONS }
 
     /** No es un id de usuario posible, asi que no choca con los suyos. */
     private static final String EVERYONE = "todos";
@@ -37,17 +38,33 @@ public class AiQuota {
     private final int assistantPerDay;
     private final int parserGlobalPerDay;
     private final int assistantGlobalPerDay;
+    private final Map<Use, int[]> others;
 
+    /** Para las pruebas: los usos nuevos con sus topes por defecto. */
+    public AiQuota(Clock clock, int parserPerDay, int assistantPerDay, int parserGlobalPerDay, int assistantGlobalPerDay) {
+        this(clock, parserPerDay, assistantPerDay, parserGlobalPerDay, assistantGlobalPerDay, 10, 500, 3, 300, 2, 100);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
     public AiQuota(Clock clock,
                    @Value("${app.ai.parser-per-day:200}") int parserPerDay,
                    @Value("${app.ai.assistant-per-day:30}") int assistantPerDay,
                    @Value("${app.ai.parser-global-per-day:3000}") int parserGlobalPerDay,
-                   @Value("${app.ai.assistant-global-per-day:300}") int assistantGlobalPerDay) {
+                   @Value("${app.ai.assistant-global-per-day:300}") int assistantGlobalPerDay,
+                   @Value("${app.ai.photo-per-day:10}") int photoPerDay,
+                   @Value("${app.ai.photo-global-per-day:500}") int photoGlobalPerDay,
+                   @Value("${app.ai.monthly-per-day:3}") int monthlyPerDay,
+                   @Value("${app.ai.monthly-global-per-day:300}") int monthlyGlobalPerDay,
+                   @Value("${app.ai.subscriptions-per-day:2}") int subscriptionsPerDay,
+                   @Value("${app.ai.subscriptions-global-per-day:100}") int subscriptionsGlobalPerDay) {
         this.clock = clock;
         this.parserPerDay = parserPerDay;
         this.assistantPerDay = assistantPerDay;
         this.parserGlobalPerDay = parserGlobalPerDay;
         this.assistantGlobalPerDay = assistantGlobalPerDay;
+        this.others = Map.of(Use.PHOTO, new int[] {photoPerDay, photoGlobalPerDay},
+                Use.MONTHLY, new int[] {monthlyPerDay, monthlyGlobalPerDay},
+                Use.SUBSCRIPTIONS, new int[] {subscriptionsPerDay, subscriptionsGlobalPerDay});
     }
 
     /** Cuenta un uso si queda cupo del usuario y del dia; false si alguno se agoto. */
@@ -67,6 +84,13 @@ public class AiQuota {
             return false;
         }
         return true;
+    }
+
+    /** Devuelve un uso que no llego a gastar API (por ejemplo, Gmail corto antes de llamar a Claude). */
+    public void refund(long userId, Use use) {
+        LocalDate today = LocalDate.now(clock);
+        counts.computeIfPresent(key(today, use, String.valueOf(userId)), (ignored, used) -> used > 0 ? used - 1 : 0);
+        counts.computeIfPresent(key(today, use, EVERYONE), (ignored, used) -> used > 0 ? used - 1 : 0);
     }
 
     /** Borra los conteos; lo usan las pruebas, que repiten ids de usuario entre casos. */
@@ -97,11 +121,19 @@ public class AiQuota {
     }
 
     private int limit(Use use) {
-        return use == Use.PARSER ? parserPerDay : assistantPerDay;
+        return switch (use) {
+            case PARSER -> parserPerDay;
+            case ASSISTANT -> assistantPerDay;
+            default -> others.get(use)[0];
+        };
     }
 
     private int globalLimit(Use use) {
-        return use == Use.PARSER ? parserGlobalPerDay : assistantGlobalPerDay;
+        return switch (use) {
+            case PARSER -> parserGlobalPerDay;
+            case ASSISTANT -> assistantGlobalPerDay;
+            default -> others.get(use)[1];
+        };
     }
 
 }

@@ -22,10 +22,11 @@ class KeywordClassifierTest {
             "Pollo a la brasa;-;-;EXPENSE FOOD 0.60",
             "agua mineral;-;-;EXPENSE FOOD 0.60",
             "Agua;-;-;EXPENSE SERVICES 0.60",
-            "Luz del Sur;-;-;EXPENSE SERVICES 0.60",
+            // Un negocio conocido (directorio) es mas seguro que las palabras sueltas.
+            "Luz del Sur;-;-;EXPENSE SERVICES 0.95",
             "Pensión de la UTEC;-;-;EXPENSE EDUCATION 0.60",
-            "Netflix;-;-;EXPENSE LEISURE 0.60",
-            "-;INKAFARMA S.A.;-;EXPENSE HEALTH 0.60",
+            "Netflix;-;-;EXPENSE LEISURE 0.95",
+            "-;INKAFARMA S.A.;-;EXPENSE HEALTH 0.95",
             "-;SUPERMERCADOS PERUANOS S.A.;-;EXPENSE FOOD 0.60",
             // Empate: la tarjeta ofrece las dos.
             "Almuerzo en el cine;-;-;EXPENSE FOOD 0.30 [LEISURE 0.30]",

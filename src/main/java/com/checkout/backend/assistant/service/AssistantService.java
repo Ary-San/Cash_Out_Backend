@@ -118,6 +118,59 @@ public class AssistantService {
         return draft(suggestion, suggestion.kind(), movement, warnings, null, null, null);
     }
 
+    /**
+     * La foto de una boleta sin QR, un voucher o una captura de Yape: la lee Claude y
+     * salen las mismas tarjetas que con una frase, para revisar antes de guardar.
+     * La imagen no se guarda. Solo JPEG, PNG o WEBP (se reconoce por su contenido).
+     */
+    public DraftsResponse photo(User user, byte[] image) {
+        if (image == null || image.length == 0) {
+            throw new InvalidRequestException("Falta la foto.");
+        }
+        if (image.length > MAX_PHOTO_BYTES) {
+            throw new InvalidRequestException("La foto pesa demasiado: hasta 5 MB.");
+        }
+        String mediaType = imageType(image);
+        if (mediaType == null) {
+            throw new InvalidRequestException("La foto tiene que ser JPG, PNG o WEBP.");
+        }
+        List<Reading> readings;
+        try {
+            readings = llmParser.parsePhoto(user.getId(), image, mediaType);
+        } catch (LlmMovementParser.PhotoUnavailable e) {
+            if (e.quota()) throw new com.checkout.backend.exceptions.TooManyRequestsException(e.getMessage());
+            throw new com.checkout.backend.ai.AiUnavailableException(e.getMessage());
+        }
+        return new DraftsResponse(readings.stream().map(reading -> {
+            Draft draft = fromReading(user, cleaned(reading));
+            List<String> warnings = new ArrayList<>(draft.warnings());
+            warnings.add("FROM_PHOTO");
+            return new Draft(draft.kind(), draft.description(), draft.amount(), draft.currency(), draft.date(), draft.paymentMethod(),
+                    draft.category(), draft.confidence(), draft.alternatives(), draft.source(), warnings, draft.ruc(), draft.receiptRef(),
+                    draft.alreadyRegisteredAt(), draft.amountPen(), draft.exchangeRate(), draft.rateDate());
+        }).toList());
+    }
+
+    /** Lo que se leyo de la imagen es texto de terceros: sin enlaces ni correos. */
+    private static Reading cleaned(Reading reading) {
+        ParsedMovement m = reading.movement();
+        String description = m.description() == null ? null : com.checkout.backend.ai.assistant.UntrustedText.clean(m.description(), 255);
+        return new Reading(new ParsedMovement(description == null || description.isBlank() ? null : description, m.amount(), m.currency(),
+                m.date(), m.paymentMethod(), m.hint(), m.warnings()), reading.kind(), reading.category(), reading.confidence());
+    }
+
+    private static final int MAX_PHOTO_BYTES = 5 * 1024 * 1024;
+
+    /** El tipo por los primeros bytes: el nombre o el Content-Type del archivo se pueden falsear. */
+    static String imageType(byte[] b) {
+        if (b.length > 3 && (b[0] & 0xFF) == 0xFF && (b[1] & 0xFF) == 0xD8 && (b[2] & 0xFF) == 0xFF) return "image/jpeg";
+        if (b.length > 8 && (b[0] & 0xFF) == 0x89 && b[1] == 'P' && b[2] == 'N' && b[3] == 'G') return "image/png";
+        if (b.length > 12 && b[0] == 'R' && b[1] == 'I' && b[2] == 'F' && b[3] == 'F' && b[8] == 'W' && b[9] == 'E' && b[10] == 'B' && b[11] == 'P') {
+            return "image/webp";
+        }
+        return null;
+    }
+
     private Draft fromText(User user, ParsedMovement movement) {
         Classification suggestion = classifier.classify(
                 new ClassificationInput(user.getId(), movement.description(), movement.hint(), null, null));

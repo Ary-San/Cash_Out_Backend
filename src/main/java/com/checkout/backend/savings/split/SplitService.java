@@ -13,6 +13,7 @@ import com.checkout.backend.savings.income.dto.IncomeRequest;
 import com.checkout.backend.savings.income.repository.IncomeRepository;
 import com.checkout.backend.savings.income.service.IncomeService;
 import com.checkout.backend.savings.split.SplitPart.Status;
+import com.checkout.backend.social.FriendService;
 import com.checkout.backend.user.model.User;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -53,10 +54,12 @@ public class SplitService {
     private final IncomeRepository incomes;
     private final ExpenseService expenseService;
     private final IncomeService incomeService;
+    private final FriendService friends;
     private final Clock clock;
 
     public SplitService(SplitBillRepository bills, ExpenseRepository expenses, IncomeRepository incomes,
-                        ExpenseService expenseService, IncomeService incomeService, Clock clock) {
+                        ExpenseService expenseService, IncomeService incomeService, FriendService friends, Clock clock) {
+        this.friends = friends;
         this.bills = bills;
         this.expenses = expenses;
         this.incomes = incomes;
@@ -71,7 +74,7 @@ public class SplitService {
      * @param amount  solo con mode AMOUNT: lo que le toca a esta persona
      * @param percent solo con mode PERCENT
      */
-    public record PersonRequest(String name, String phone, BigDecimal amount, BigDecimal percent) {
+    public record PersonRequest(String name, String phone, BigDecimal amount, BigDecimal percent, Long friendUserId) {
     }
 
     /**
@@ -87,8 +90,17 @@ public class SplitService {
     }
 
     /** @param reminderUrl el link de WhatsApp con el recordatorio listo; null sin telefono o ya pagado */
+    /** @param friend si es un amigo de la app (la ve en su app y puede avisar que ya pago) */
     public record PartResponse(Long id, String name, String phone, BigDecimal share, boolean payer, Status status,
-                               LocalDateTime paidAt, String reminderUrl) {
+                               LocalDateTime paidAt, String reminderUrl, boolean friend) {
+    }
+
+    /**
+     * Una cuenta de un amigo donde aparezco: I_OWE si el pago y me toca devolverle;
+     * OWES_ME si pague yo y el me debe su parte.
+     */
+    public record OwedResponse(Long partId, Long billId, String title, LocalDate date, String ownerName, BigDecimal amount,
+                               String kind, boolean settled, boolean canNudge) {
     }
 
     /**
@@ -207,9 +219,19 @@ public class SplitService {
             throw new InvalidRequestException("Si pagó otra persona, tú tienes que tener una parte.");
         }
         List<SplitPart> parts = new ArrayList<>();
+        java.util.Set<Long> friendIds = new java.util.HashSet<>();
         for (PersonRequest person : people) {
             SplitPart part = new SplitPart();
-            part.setName(name(person.name()));
+            if (person.friendUserId() != null) {
+                friends.requireFriend(user, person.friendUserId());
+                if (!friendIds.add(person.friendUserId())) {
+                    throw new InvalidRequestException("Un mismo amigo está dos veces en la cuenta.");
+                }
+                part.setFriendUserId(person.friendUserId());
+                part.setName(name(person.name() == null || person.name().isBlank() ? friends.nameOf(person.friendUserId()) : person.name()));
+            } else {
+                part.setName(name(person.name()));
+            }
             part.setPhone(phone(person.phone()));
             parts.add(part);
         }
@@ -232,7 +254,16 @@ public class SplitService {
                     .date(bill.getBillDate()).description(bill.getTitle()).build();
             bill.setExpenseId(expenseService.create(user, expense).getId());
         }
-        return toResponse(bills.save(bill));
+        SplitBill saved = bills.save(bill);
+        for (SplitPart part : saved.getParts()) {
+            if (part.getFriendUserId() == null) continue;
+            String body = saved.isPaidByMe()
+                    ? "Te toca " + money(part.getShare()) + ". Cuando le pagues, avísale desde Cuentas compartidas."
+                    : part.isPayer() ? "Pagaste tú: te debe " + money(saved.getMyShare()) + "." : "Pagó otra persona de la cuenta.";
+            friends.notifyFriend(part.getFriendUserId(), user.getName() + " dividió «" + saved.getTitle() + "» contigo", body,
+                    "/cuentas-compartidas", "split:" + part.getId());
+        }
+        return toResponse(saved);
     }
 
     /** "Me pagó": la parte queda pagada y entra el ingreso "Reembolso de Ana". */
@@ -253,6 +284,10 @@ public class SplitService {
         }
         part.setStatus(Status.PAID);
         part.setPaidAt(LocalDateTime.now(clock));
+        if (part.getFriendUserId() != null) {
+            friends.notifyFriend(part.getFriendUserId(), user.getName() + " confirmó tu pago",
+                    money(part.getShare()) + " de «" + bill.getTitle() + "». ¡Cuentas claras!", "/cuentas-compartidas", "split-paid:" + part.getId());
+        }
         return toResponse(bill);
     }
 
@@ -302,6 +337,54 @@ public class SplitService {
         bill.setSettledExpenseId(null);
         bill.setSettledAt(null);
         return toResponse(bill);
+    }
+
+    /** Las cuentas de mis amigos donde aparezco como su amigo de la app. */
+    @Transactional(readOnly = true)
+    public List<OwedResponse> owed(User user) {
+        LocalDateTime dayAgo = LocalDateTime.now(clock).minusDays(1);
+        List<OwedResponse> result = new ArrayList<>();
+        for (SplitBill bill : bills.findWithFriend(user.getId())) {
+            for (SplitPart part : bill.getParts()) {
+                if (!user.getId().equals(part.getFriendUserId())) continue;
+                boolean iOwe = bill.isPaidByMe();
+                if (!iOwe && !part.isPayer()) continue;
+                boolean settled = iOwe ? part.getStatus() == Status.PAID : bill.getSettledAt() != null;
+                result.add(new OwedResponse(part.getId(), bill.getId(), bill.getTitle(), bill.getBillDate(), friends.nameOf(bill.getUserId()),
+                        iOwe ? part.getShare() : bill.getMyShare(), iOwe ? "I_OWE" : "OWES_ME", settled,
+                        !settled && (part.getNudgedAt() == null || part.getNudgedAt().isBefore(dayAgo))));
+            }
+        }
+        return result;
+    }
+
+    /**
+     * El amigo avisa: "ya te pagué" (I_OWE) o "recuerda que me debes" (OWES_ME). Una vez al
+     * dia por parte. Marcar el pago sigue siendo del dueño de la cuenta ("Me pagó").
+     */
+    @Transactional
+    public OwedResponse nudge(User user, Long partId) {
+        OwedResponse current = owed(user).stream().filter(o -> o.partId().equals(partId)).findFirst()
+                .orElseThrow(() -> new ResourceNotFoundException("Cuenta compartida", partId));
+        if (current.settled()) {
+            throw new InvalidRequestException("Esta cuenta ya está saldada.");
+        }
+        if (!current.canNudge()) {
+            throw new InvalidRequestException("Ya le avisaste hoy. Mañana puedes volver a hacerlo.");
+        }
+        SplitBill bill = bills.findById(current.billId()).orElseThrow();
+        SplitPart part = part(bill, partId);
+        part.setNudgedAt(LocalDateTime.now(clock));
+        String key = "split-nudge:" + part.getId() + ":" + part.getNudgedAt().toLocalDate();
+        if ("I_OWE".equals(current.kind())) {
+            friends.notifyFriend(bill.getUserId(), user.getName() + " dice que ya te pagó",
+                    money(part.getShare()) + " de «" + bill.getTitle() + "». Si te llegó, márcalo con «Me pagó».", "/cuentas-compartidas", key);
+        } else {
+            friends.notifyFriend(bill.getUserId(), user.getName() + " te recuerda lo de «" + bill.getTitle() + "»",
+                    "Le debes " + money(bill.getMyShare()) + ".", "/cuentas-compartidas", key);
+        }
+        return new OwedResponse(current.partId(), current.billId(), current.title(), current.date(), current.ownerName(),
+                current.amount(), current.kind(), false, false);
     }
 
     /** Borra la cuenta compartida. Los gastos e ingresos que creo quedan: son movimientos reales. */
@@ -454,7 +537,7 @@ public class SplitService {
                     + " de " + bill.getTitle() + " del " + bill.getBillDate().format(DAY) + ". ¡Gracias! 🙂")
                     : null;
             return new PartResponse(part.getId(), part.getName(), part.getPhone(), part.getShare(), part.isPayer(),
-                    part.getStatus(), part.getPaidAt(), reminder);
+                    part.getStatus(), part.getPaidAt(), reminder, part.getFriendUserId() != null);
         }).toList();
         BigDecimal pending = bill.isPaidByMe()
                 ? bill.getParts().stream().filter(p -> p.getStatus() == Status.PENDING).map(SplitPart::getShare)

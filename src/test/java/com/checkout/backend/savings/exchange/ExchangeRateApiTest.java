@@ -30,6 +30,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 /** Un pago en dolares se pasa a soles con el tipo del BCRP y el gasto recuerda lo pagado en dolares. */
 @SpringBootTest
+@org.springframework.test.context.TestPropertySource(properties = "detected.auto-register=false")
 @AutoConfigureMockMvc
 @TestPropertySource(properties = "exchange.bcrp.enabled=true")
 class ExchangeRateApiTest {
