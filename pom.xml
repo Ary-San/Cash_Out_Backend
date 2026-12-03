@@ -41,7 +41,7 @@
         <jjwt.version>0.13.0</jjwt.version>
         <modelmapper.version>3.2.6</modelmapper.version>
         <springdoc.version>3.1.1</springdoc.version>
-        <postgresql.version>42.7.13</postgresql.version>
+        <postgresql.version>42.7.14</postgresql.version>
 
         <!--
           Override of a BOM-managed version. Spring Boot 4.1.1 pins embedded
