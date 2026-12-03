@@ -27,7 +27,7 @@ RUN mvn -B -DskipTests package
 # ---------------------------------------------------------------------------
 # Etapa 2: ejecutar
 # ---------------------------------------------------------------------------
-FROM eclipse-temurin:21-jre-alpine
+FROM eclipse-temurin:25-jre-alpine
 WORKDIR /app
 
 # Usuario sin privilegios. Por defecto un contenedor corre como root, y entonces
